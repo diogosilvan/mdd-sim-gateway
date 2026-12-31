@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"log"
 	"net/netip"
 	"sort"
 	"sync"
@@ -237,9 +238,14 @@ func (peer *Responder) Handle(raw []byte) (outerudp.PeerReply, error) {
 	case ikev2.ExchangeINFORMATIONAL:
 		if !peer.retired {
 			payloads, addresses, abort, rebind, err = peer.informational(inner)
+			if abort != nil {
+				log.Print("peer_ike_request informational ends the tunnel")
+			}
 		}
 	case ikev2.ExchangeCREATE_CHILD_SA:
-		payloads = []ikev2.Payload{ikev2.NotifyWithZeroSPI(peer.classifyCreateChild(inner), nil)}
+		refusal := peer.classifyCreateChild(inner)
+		log.Printf("peer_ike_request create_child_sa refused notify=%d", refusal)
+		payloads = []ikev2.Payload{ikev2.NotifyWithZeroSPI(refusal, nil)}
 	default:
 		err = errors.New("unsupported peer IKE exchange")
 	}

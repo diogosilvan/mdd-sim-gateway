@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	upstreamswu "github.com/boa-z/vowifi-go/engine/swu"
@@ -615,8 +616,28 @@ func (runtime *upstreamRuntime) RejectIncomingCall(callID string) error {
 	return runtime.inbound.RejectCall(runtime.carrierCallID(callID))
 }
 
+// tunnelFault names the cause without addresses or identities: the full error may contain both.
+func tunnelFault(err error) string {
+	var stage *StageError
+	var errno syscall.Errno
+	switch {
+	case errors.As(err, &stage):
+		return stage.Code
+	case errors.Is(err, provider.ErrIKELivenessDead):
+		return "liveness"
+	case errors.Is(err, upstreamswu.ErrChildSARetirement), errors.Is(err, upstreamswu.ErrIKESAReplacement):
+		return "rekey"
+	case errors.As(err, &errno):
+		return fmt.Sprintf("network errno=%d", int(errno))
+	}
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return fmt.Sprintf("other type=%T", err)
+}
+
 func (runtime *upstreamRuntime) observeStack() {
-	runtime.core.ObserveStack(runtime.stack, nil)
+	runtime.core.ObserveStack(runtime.stack, func(err error) { log.Printf("tunnel_closed cause=%s", tunnelFault(err)) })
 }
 
 func (runtime *upstreamRuntime) Layers() Layers {
