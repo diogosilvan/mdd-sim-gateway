@@ -6,7 +6,7 @@ The same commit and binaries always give the same bytes. The package carries the
 everything linked into the programs and says where the exact source is.
 
 usage: package-nx620v.py VERSION BIN_DIR CODEC_SRC_DIR GO OUTPUT.tar.gz
-BIN_DIR holds mdd-vowifi, mdd-aka-at and mdd-sip. CODEC_SRC_DIR holds the unpacked
+BIN_DIR holds mdd-vowifi, mdd-aka-at, mdd-sip and mdd-volte. CODEC_SRC_DIR holds the unpacked
 opencore-amr-* and vo-amrwbenc-* sources. GOMODCACHE must be set.
 """
 import glob
@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tarfile
 
-PROGRAMS = ("mdd-vowifi", "mdd-aka-at", "mdd-sip")
+PROGRAMS = ("mdd-vowifi", "mdd-aka-at", "mdd-sip", "mdd-volte")
 REPOSITORY = "https://github.com/diogosilvan/mdd-sim-gateway"
 LICENSE = re.compile(r"^(licen[cs]e|copying|notice|patents)([._-].*)?$", re.I)
 
@@ -83,7 +83,7 @@ def main():
     files["NOTICE.txt"] = (read(os.path.join(root, "NOTICE")), 0o644)
     files["SOURCE.txt"] = (f"""VoWiFi component for the TP-Link NX620v, version {version}
 
-These programs are free software, without any warranty. mdd-vowifi, mdd-aka-at and mdd-sip are
+These programs are free software, without any warranty. mdd-vowifi, mdd-aka-at, mdd-sip and mdd-volte are
 under the GNU AGPL 3.0; parts shared with the rest of the project are under the GNU GPL 3.0.
 
 Complete source of this version: {REPOSITORY}/tree/{commit}
