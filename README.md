@@ -21,6 +21,7 @@ carrier ←— IPsec tunnel, SIP, AMR voice —→ mdd-vowifi ←→ mdd-sip ←
 | Program | What it does | Guide |
 |---|---|---|
 | `mdd-aka-at` | Lets the provider use a SIM that is reachable only through AT commands. Can also store received SMS in a file. | [AT SIM bridge](docs/fork/AT_SIM_BRIDGE.md) |
+| `mdd-volte` | Experimental: offers the calls of the router's own modem (VoLTE) to `mdd-sip`, instead of VoWiFi. TP-Link NX620v only. | [VoLTE line](docs/fork/VOLTE_LINE.md) |
 | `mdd-sip` | A SIP extension with G.722 wideband, PCMA and PCMU, for outgoing and incoming calls. | [SIP extension](docs/fork/SIP_EXTENSION.md) |
 
 **Changes to the VoWiFi provider**
