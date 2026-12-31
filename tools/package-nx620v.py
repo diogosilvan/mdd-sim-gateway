@@ -44,6 +44,23 @@ def module_dir(cache, path, version):
     return os.path.join(cache, *f"{escaped}@{version}".split("/"))
 
 
+def strip(data):
+    """Drops the sections the loader ignores, such as debug data with the folders of whoever built it.
+
+    The loaded segments stay as they are, except for the section table fields of the ELF header.
+    """
+    table, = struct.unpack_from("<Q", data, 32)
+    count, = struct.unpack_from("<H", data, 56)
+    end = 0
+    for i in range(count):
+        offset, _, _, size = struct.unpack_from("<QQQQ", data, table + 56 * i + 8)
+        end = max(end, offset + size)
+    out = bytearray(data[:end])
+    struct.pack_into("<Q", out, 40, 0)
+    struct.pack_into("<HH", out, 60, 0, 0)
+    return bytes(out)
+
+
 def main():
     if len(sys.argv) != 6:
         sys.exit(__doc__)
@@ -64,7 +81,7 @@ def pack(package, programs, version, bins, codecs, go, folder):
         data = read(os.path.join(bins, name))
         if data[:5] != b"\x7fELF\x02" or struct.unpack("<H", data[18:20])[0] != 183:
             sys.exit(f"{name} is not a 64-bit ARM Linux program")
-        files[name] = (data, 0o755)
+        files[name] = (strip(data) if b".debug_info" in data else data, 0o755)
         info = subprocess.run([go, "version", "-m", os.path.join(bins, name)], check=True, capture_output=True, text=True).stdout
         go_version = re.search(r": (go\S+)", info)[1]
         for line in info.splitlines():
