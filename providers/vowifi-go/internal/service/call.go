@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -459,9 +460,18 @@ func (backend *Backend) EndCall(ctx context.Context, request vowifiipc.EndCallRe
 	backend.sequence++
 	backend.mu.Unlock()
 
+	uplink, _ := active.session.(interface{ MuteUplink(bool) })
+	if uplink != nil {
+		uplink.MuteUplink(true)
+	}
+	endStarted := time.Now()
 	endErr := confirmedCallEnd(ctx, active.call)
+	log.Printf("call_end confirmed=%t ms=%d", endErr == nil, time.Since(endStarted).Milliseconds())
 	backend.mu.Lock()
 	if endErr != nil {
+		if uplink != nil {
+			uplink.MuteUplink(false)
+		}
 		failure := publicFailure(&StageError{Layer: "call", Code: "call_end_failed", Err: endErr})
 		storeErr := backend.operations.CompleteFailure(backend.generation, request.OperationID, failure)
 		guardContext := backend.restartCallGuardLocked(active, false)

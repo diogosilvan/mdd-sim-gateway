@@ -58,6 +58,7 @@ type Session struct {
 	cancel          context.CancelFunc
 	streamCancel    context.CancelFunc
 	stream          Stream
+	muted           bool
 	connected       bool
 	claiming        bool
 	protocolReady   bool
@@ -308,6 +309,20 @@ func (session *Session) EndStream(reason string) {
 	}
 }
 
+// MuteUplink drops client audio while a hangup is in progress, so that closed call
+// media is not reported to the client as a protocol error.
+func (session *Session) MuteUplink(muted bool) {
+	session.mu.Lock()
+	session.muted = muted
+	session.mu.Unlock()
+}
+
+func (session *Session) uplinkMuted() bool {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	return session.muted
+}
+
 func (session *Session) startStreamPumpLocked() {
 	if session.stream == nil || session.socket == nil || !session.protocolReady {
 		return
@@ -476,7 +491,10 @@ func (session *Session) serve(ctx context.Context, socket *websocket.Conn, recon
 			}
 			stream := session.currentStream()
 			if stream != nil {
-				if _, err := stream.WritePCM(payload, time.Now()); err != nil {
+				if session.uplinkMuted() {
+					continue
+				}
+				if _, err := stream.WritePCM(payload, time.Now()); err != nil && !session.uplinkMuted() {
 					return err
 				}
 			} else {

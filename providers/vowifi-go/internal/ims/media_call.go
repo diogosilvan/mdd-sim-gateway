@@ -165,7 +165,7 @@ func StartMediaCall(
 	return call, result, nil
 }
 
-// End serializes BYE attempts and then stops RTP/RTCP regardless of the BYE
+// End serializes BYE attempts and stops RTP/RTCP right away, regardless of the BYE
 // outcome. A successful result is idempotent; a failure remains retryable by
 // the caller because closing local media is not evidence of remote hangup.
 func (call *MediaCall) End(ctx context.Context) (voicehost.DialogInfoResult, error) {
@@ -178,8 +178,12 @@ func (call *MediaCall) End(ctx context.Context) (voicehost.DialogInfoResult, err
 		call.endMu.Unlock()
 		return res, nil
 	}
+	// RFC 3261 15.1.1: stop sending and listening as soon as BYE goes out. The
+	// peer may take seconds to confirm it, and the microphone must not stay open.
+	mediaClosed := make(chan error, 1)
+	go func() { mediaClosed <- closeMedia(call.bridge) }()
 	result, err := call.agent.EndVoiceCallWithResult(ctx, call.dialog)
-	if closeErr := closeMedia(call.bridge); closeErr != nil {
+	if closeErr := <-mediaClosed; closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
 	runCleanup := false

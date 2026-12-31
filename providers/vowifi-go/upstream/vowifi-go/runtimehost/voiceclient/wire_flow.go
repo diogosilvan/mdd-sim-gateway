@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -193,7 +194,15 @@ func (f *WireSIPFlow) RoundTripRegister(ctx context.Context, msg RegisterMessage
 }
 
 func (f *WireSIPFlow) RoundTripRequest(ctx context.Context, msg SIPRequestMessage) (SIPResponse, error) {
-	return f.roundTrip(ctx, msg, nil, nil, sipDialogTargetFailoverStatus)
+	started := time.Now()
+	resp, err := f.roundTrip(ctx, msg, nil, nil, sipDialogTargetFailoverStatus)
+	if f != nil && strings.EqualFold(strings.TrimSpace(msg.Method), "BYE") {
+		f.mu.Lock()
+		before, used := strings.TrimSpace(f.Network), f.network
+		f.mu.Unlock()
+		log.Printf("sip_bye configured=%s used=%s status=%d failed=%t ms=%d", before, used, resp.StatusCode, err != nil, time.Since(started).Milliseconds())
+	}
+	return resp, err
 }
 
 func (f *WireSIPFlow) RoundTripInvite(ctx context.Context, msg SIPRequestMessage, onProvisional ProvisionalResponseHandler) (SIPResponse, error) {

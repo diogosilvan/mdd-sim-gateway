@@ -468,8 +468,11 @@ func (call *InboundMediaCall) End(ctx context.Context) (voicehost.DialogInfoResu
 	if call.remoteEnded || call.ended {
 		return call.endResult, nil
 	}
+	// Same as MediaCall.End: silence both directions while BYE awaits its answer.
+	mediaClosed := make(chan error, 1)
+	go func() { mediaClosed <- call.closeMedia() }()
 	result, err := call.terminator.EndCarrierCallWithResult(ctx, call.callID)
-	if closeErr := call.closeMedia(); closeErr != nil {
+	if closeErr := <-mediaClosed; closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
 	if err == nil && result.Accepted {
