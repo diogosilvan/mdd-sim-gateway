@@ -16,6 +16,7 @@ import (
 	"github.com/lovitus/mdd-sim-gateway/go-runtime/callsafety"
 	"github.com/lovitus/mdd-sim-gateway/go-runtime/vowifiipc"
 	"github.com/lovitus/mdd-sim-gateway/providers/vowifi-go/internal/browsermedia"
+	"github.com/lovitus/mdd-sim-gateway/providers/vowifi-go/internal/usernet"
 )
 
 const defaultCallGuardTimeout = 10 * time.Second
@@ -159,8 +160,15 @@ func (backend *Backend) recordCallTermination(active *activeVoiceCall, confirmed
 	backend.mu.Unlock()
 }
 
-func confirmedCallEnd(ctx context.Context, call VoiceCall) error {
+func confirmedCallEnd(ctx context.Context, runtime Runtime, call VoiceCall) error {
 	result, err := call.End(ctx)
+	if err != nil && (errors.Is(err, usernet.ErrClosed) ||
+		runtime != nil && runtime.Layers().Tunnel.Condition == vowifiipc.LayerDegraded) {
+		// The tunnel is gone, so no confirmation can ever arrive and no audio can
+		// flow. Keeping the call would block every recovery of the line.
+		log.Print("call_end tunnel_closed: call released without carrier confirmation")
+		return nil
+	}
 	if err == nil && !result.Accepted {
 		return fmt.Errorf("call cleanup is not confirmed: %d %s", result.StatusCode, result.Reason)
 	}
@@ -184,7 +192,7 @@ func (backend *Backend) finishCallStart(ctx context.Context, active *activeVoice
 		}
 		if call != nil {
 			cleanupContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			cleanupErr := confirmedCallEnd(cleanupContext, call)
+			cleanupErr := confirmedCallEnd(cleanupContext, runtime, call)
 			cancel()
 			backend.recordCallTermination(active, cleanupErr == nil, cleanupErr)
 			if cleanupErr != nil {
@@ -200,7 +208,7 @@ func (backend *Backend) finishCallStart(ctx context.Context, active *activeVoice
 		backend.runtime != runtime || backend.condition != vowifiipc.RuntimeRunning {
 		backend.mu.Unlock()
 		cleanupContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		cleanupErr := confirmedCallEnd(cleanupContext, call)
+		cleanupErr := confirmedCallEnd(cleanupContext, runtime, call)
 		cancel()
 		backend.recordCallTermination(active, cleanupErr == nil, cleanupErr)
 		if cleanupErr != nil {
@@ -225,7 +233,7 @@ func (backend *Backend) finishCallStart(ctx context.Context, active *activeVoice
 		backend.mu.Unlock()
 		guardCancel()
 		cleanupContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		cleanupErr := confirmedCallEnd(cleanupContext, call)
+		cleanupErr := confirmedCallEnd(cleanupContext, runtime, call)
 		cancel()
 		backend.recordCallTermination(active, cleanupErr == nil, cleanupErr)
 		active.session.EndStream("call state could not be persisted")
@@ -452,6 +460,7 @@ func (backend *Backend) EndCall(ctx context.Context, request vowifiipc.EndCallRe
 		backend.mu.Unlock()
 		return vowifiipc.CallResult{}, err
 	}
+	runtime := backend.runtime
 	active.phase = callsafety.PhaseEnding
 	if active.guardCancel != nil {
 		active.guardCancel()
@@ -465,7 +474,7 @@ func (backend *Backend) EndCall(ctx context.Context, request vowifiipc.EndCallRe
 		uplink.MuteUplink(true)
 	}
 	endStarted := time.Now()
-	endErr := confirmedCallEnd(ctx, active.call)
+	endErr := confirmedCallEnd(ctx, runtime, active.call)
 	log.Printf("call_end confirmed=%t ms=%d", endErr == nil, time.Since(endStarted).Milliseconds())
 	backend.mu.Lock()
 	if endErr != nil {

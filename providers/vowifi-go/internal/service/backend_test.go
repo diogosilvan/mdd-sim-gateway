@@ -950,7 +950,7 @@ func TestBackendCallGuardEndsOnlyExactCallAfterHeartbeatTimeout(t *testing.T) {
 	}
 	session.setConnected(false, time.Now().Add(-time.Second))
 	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) && call.ends.Load() == 0 {
+	for time.Now().Before(deadline) && (call.ends.Load() == 0 || !session.ended.Load()) {
 		time.Sleep(time.Millisecond)
 	}
 	if call.ends.Load() != 1 || !session.ended.Load() {
@@ -1218,6 +1218,7 @@ func TestBackendRejectIncomingCallIsIdempotentAndDoesNotCreateMedia(t *testing.T
 type fakeVoiceCall struct {
 	ends         atomic.Int32
 	failEnds     atomic.Int32
+	endErr       error
 	endStatus    atomic.Int32
 	input        chan []byte
 	output       chan media.PCMFrame
@@ -1234,6 +1235,9 @@ func newFakeVoiceCall() *fakeVoiceCall {
 
 func (call *fakeVoiceCall) End(context.Context) (voicehost.DialogInfoResult, error) {
 	attempt := call.ends.Add(1)
+	if call.endErr != nil {
+		return voicehost.DialogInfoResult{}, call.endErr
+	}
 	if attempt <= call.failEnds.Load() {
 		return voicehost.DialogInfoResult{}, errors.New("temporary BYE failure")
 	}
