@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Packs the VoWiFi component for the TP-Link NX620v (Linux ARM64).
+"""Packs the phone components for the TP-Link NX620v (Linux ARM64).
+
+There are two packages, always released together with the same version: "phone", with the SIP
+extension and the modem's VoLTE, and "vowifi", an optional extra with the VoWiFi engine.
 
 The same commit and binaries always give the same bytes. The package carries the licenses of
 everything linked into the programs and says where the exact source is.
 
-usage: package-nx620v.py VERSION BIN_DIR CODEC_SRC_DIR GO OUTPUT.tar.gz
+usage: package-nx620v.py VERSION BIN_DIR CODEC_SRC_DIR GO OUTPUT_DIR
 BIN_DIR holds mdd-vowifi, mdd-aka-at, mdd-sip and mdd-volte. CODEC_SRC_DIR holds the unpacked
 opencore-amr-* and vo-amrwbenc-* sources. GOMODCACHE must be set.
 """
@@ -20,7 +23,9 @@ import subprocess
 import sys
 import tarfile
 
-PROGRAMS = ("mdd-vowifi", "mdd-aka-at", "mdd-sip", "mdd-volte")
+PACKAGES = {"phone": ("mdd-sip", "mdd-volte"), "vowifi": ("mdd-vowifi", "mdd-aka-at")}
+PURPOSE = {"phone": "SIP extension and VoLTE line", "vowifi": "Optional VoWiFi engine"}
+CODECS = "AMR codecs: opencore-amr 0.1.6 and vo-amrwbenc 0.1.3, from https://sourceforge.net/projects/opencore-amr/\n"
 REPOSITORY = "https://github.com/diogosilvan/mdd-sim-gateway"
 LICENSE = re.compile(r"^(licen[cs]e|copying|notice|patents)([._-].*)?$", re.I)
 
@@ -40,7 +45,14 @@ def module_dir(cache, path, version):
 
 
 def main():
-    version, bins, codecs, go, output = sys.argv[1:]
+    if len(sys.argv) != 6:
+        sys.exit(__doc__)
+    for package, programs in PACKAGES.items():
+        pack(package, programs, *sys.argv[1:])
+
+
+def pack(package, programs, version, bins, codecs, go, folder):
+    output = os.path.join(folder, f"nx620v-{package}-{version}-arm64.tar.gz")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     git = lambda *a: subprocess.run(["git", "-C", root, *a], check=True, capture_output=True, text=True).stdout.strip()
     if git("status", "--porcelain"):
@@ -48,7 +60,7 @@ def main():
     commit, cache = git("rev-parse", "HEAD"), os.environ["GOMODCACHE"]
 
     files, modules, go_version = {}, {}, ""
-    for name in PROGRAMS:
+    for name in programs:
         data = read(os.path.join(bins, name))
         if data[:5] != b"\x7fELF\x02" or struct.unpack("<H", data[18:20])[0] != 183:
             sys.exit(f"{name} is not a 64-bit ARM Linux program")
@@ -68,9 +80,10 @@ def main():
     notices = [("Go standard library " + go_version, license_files(os.path.join(os.environ["GOROOT"])))]
     for path, ver in sorted(modules.items()):
         notices.append((f"{path} {ver}", license_files(module_dir(cache, path, ver))))
-    for pattern in ("opencore-amr-*", "vo-amrwbenc-*"):
-        folder = [d for d in glob.glob(os.path.join(codecs, pattern)) if os.path.isdir(d)][0]
-        notices.append((os.path.basename(folder), license_files(folder)))
+    codec = "mdd-vowifi" in programs  # the only one that links the AMR codecs
+    for pattern in ("opencore-amr-*", "vo-amrwbenc-*") if codec else ():
+        source = [d for d in glob.glob(os.path.join(codecs, pattern)) if os.path.isdir(d)][0]
+        notices.append((os.path.basename(source), license_files(source)))
     text = io.StringIO()
     for title, paths in notices:
         if not paths:
@@ -81,14 +94,13 @@ def main():
     files["LICENSE-GPL-3.0.txt"] = (read(os.path.join(root, "LICENSE")), 0o644)
     files["LICENSE-AGPL-3.0.txt"] = (read(os.path.join(root, "providers/vowifi-go/upstream/vowifi-go/LICENSE")), 0o644)
     files["NOTICE.txt"] = (read(os.path.join(root, "NOTICE")), 0o644)
-    files["SOURCE.txt"] = (f"""VoWiFi component for the TP-Link NX620v, version {version}
+    files["SOURCE.txt"] = (f"""{PURPOSE[package]} for the TP-Link NX620v, version {version}
 
-These programs are free software, without any warranty. mdd-vowifi, mdd-aka-at, mdd-sip and mdd-volte are
+These programs are free software, without any warranty. {" and ".join(programs)} are
 under the GNU AGPL 3.0; parts shared with the rest of the project are under the GNU GPL 3.0.
 
 Complete source of this version: {REPOSITORY}/tree/{commit}
-AMR codecs: opencore-amr 0.1.6 and vo-amrwbenc 0.1.3, from https://sourceforge.net/projects/opencore-amr/
-Built with {go_version}, CGO_ENABLED=1 for mdd-vowifi and 0 for the others.
+{CODECS if codec else ""}Built with {go_version}, CGO_ENABLED=1 for mdd-vowifi and 0 for the others.
 
 If you change these programs and let others use them over a network, the AGPL requires you to
 offer them the source of your version.

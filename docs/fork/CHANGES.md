@@ -109,3 +109,12 @@ go test ./cmd/mdd-aka-at ./cmd/mdd-sip ./internal/...
 ```
 
 Several tests need cgo and the AMR libraries. On Windows, `TestBoltOperationStoreRepairsFileMode` and `TestLoadConfigRequiresStrictJSONAndPrivateFile` also fail in the original project, because they check Unix file permissions.
+
+## Packages for the NX620v
+
+`tools/package-nx620v.py` writes two packages with the same version, meant to be released together:
+
+- `nx620v-phone`: `mdd-sip` and `mdd-volte`, the extension and the line over the modem's VoLTE.
+- `nx620v-vowifi`: `mdd-vowifi` and `mdd-aka-at`, an optional extra for a line over VoWiFi.
+
+Each one carries the licenses of what is linked into its programs and names the commit it was built from.
