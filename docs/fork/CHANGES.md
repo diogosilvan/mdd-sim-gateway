@@ -26,7 +26,7 @@ Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Eac
 - **Files:** `internal/provider/provider.go`
 - **Problem:** a repeated, damaged or unexpected ESP packet was treated as a failure of the whole tunnel. Networks repeat and damage packets routinely. RFC 4303, 3.4 requires the receiver to discard them.
 - **Change:** the packet is discarded and counted. Real tunnel failures still close it.
-- **Result:** simulated. This is a possible cause of the tunnel loss seen on a carrier after 63 minutes, not a confirmed one.
+- **Result:** simulated. This is a possible cause of the tunnel loss seen on a carrier after 63 minutes, not a confirmed one. With this and the next change, a 70-minute test on the same carrier passed.
 
 ### Short network outages no longer close the tunnel
 - **Files:** `internal/outerudp/transport.go`
@@ -37,7 +37,7 @@ Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Eac
 ### The reason for a tunnel loss is logged
 - **Files:** `internal/service/upstream.go`, `internal/swupeer/peer_ike.go`
 - **Change:** `tunnel_closed cause=` names the reason. `peer_ike_request` reports a refused key renewal or a request that ends the tunnel. Neither contains addresses or identities.
-- **Result:** not used on a carrier yet.
+- **Result:** the 70-minute test on a carrier ended without a tunnel loss, so the log line has only been seen in tests.
 
 ## Registration
 
@@ -49,7 +49,7 @@ Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Eac
 ### Earlier renewal, and one retry of a lost deregistration
 - **Files:** `upstream/vowifi-go/runtimehost/imsregistrar.go`
 - **Change:** the line is renewed 600 seconds before a registration longer than 1200 seconds expires, or halfway through a shorter one (TS 24.229, 5.1.1.4.1). A deregistration that gets no answer is repeated once. A refusal is never repeated.
-- **Result:** one renewal was accepted by a carrier. The retry is simulated.
+- **Result:** two renewals, in separate tests, were accepted by a carrier. The retry is simulated.
 
 ## Calls
 

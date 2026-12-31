@@ -53,7 +53,9 @@ Tested in December 2026 with one line of one Brazilian carrier (724-11) on a TP-
 | Outgoing and incoming calls, sound in both directions | worked |
 | Receiving SMS | worked |
 | One registration renewal after 50 minutes | worked |
-| **Staying connected for more than an hour** | **failed after 63 minutes; see below** |
+| Staying connected for 70 minutes | worked once with the current code; an earlier version lost the tunnel after 63 minutes, see below |
+| Incoming call after 63 minutes, past the first renewal | answered, and audio with sound was received without packet loss |
+| Staying connected for several hours | not tested |
 | `mdd-sip` with a real phone or a real carrier call | not tested, simulated carrier only |
 | 16 kHz audio on a real call | not tested, simulated carrier only |
 | Sending SMS | not tested |
@@ -62,7 +64,7 @@ Memory use on the router was about 28 MB for the provider at its peak and 9 MB f
 
 ### Known problems
 
-- **The tunnel closed after about 63 minutes, just as a call was answered.** The cause was not recorded. Two defects that could explain it are fixed, and the line can now recover after a loss, but the long test has not been repeated on a carrier. The next loss will leave its cause in the log.
+- **An earlier version lost the tunnel after about 63 minutes, just as a call was answered.** The cause was not recorded. Two defects that could explain it were then fixed, and the next 70-minute test passed. One pass does not prove that they were the cause. If the tunnel closes again, the log will name the reason.
 - **Key renewal requested by the carrier is still refused**, as in the original project. If the carrier then closes the tunnel, the line has to connect again. The provider's own key renewal is off by default; setting `network.rekey_minutes` and `network.ike_rekey_minutes` may avoid this, but has not been tried here.
 - **The provider sends voice at the lowest AMR rate** the carrier allows, unless the carrier asks for more.
 
