@@ -54,3 +54,36 @@ func TestLineComesBackAfterTunnelLoss(t *testing.T) {
 		t.Fatal("the line never came back")
 	}
 }
+
+// stuckLine cannot be closed at the first attempt.
+type stuckLine struct {
+	fallingLine
+	closes atomic.Int32
+}
+
+func (l *stuckLine) Start(context.Context) (service.Runtime, error) {
+	l.starts.Add(1)
+	l.dead.Store(false)
+	return l, nil
+}
+
+func (l *stuckLine) Close(context.Context) error {
+	if l.closes.Add(1) == 1 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestLineComesBackAfterFailedStop(t *testing.T) {
+	t.Parallel()
+	l := &stuckLine{}
+	url, token := lineEngine(t, l)
+	startRamal(t, url, token)
+	l.dead.Store(true)
+	for deadline := time.Now().Add(80 * time.Second); l.starts.Load() < 2 && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+	}
+	if l.starts.Load() != 2 || l.closes.Load() != 2 {
+		t.Fatalf("starts=%d closes=%d", l.starts.Load(), l.closes.Load())
+	}
+}

@@ -370,6 +370,18 @@ func (stack *Stack) Close(ctx context.Context) error {
 		defer stack.shutdownMu.Unlock()
 		return stack.shutdownErr
 	case <-ctx.Done():
+	}
+	// Shutdown has already run: only the local packet pumps are left, and they end by
+	// themselves. A caller that spent its whole deadline on the carrier must not be told
+	// that this local state is still in use.
+	grace := time.NewTimer(stack.closeTimeout)
+	defer grace.Stop()
+	select {
+	case <-stack.done:
+		stack.shutdownMu.Lock()
+		defer stack.shutdownMu.Unlock()
+		return stack.shutdownErr
+	case <-grace.C:
 		return errors.Join(ctx.Err(), stack.currentShutdownError())
 	}
 }

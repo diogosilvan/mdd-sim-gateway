@@ -693,3 +693,24 @@ func TestPacketPumpFailureIsObservableAndStopsOnlyStack(t *testing.T) {
 		t.Fatal("failed stack did not close its packet session")
 	}
 }
+
+// slowSession keeps its receive pump busy for a moment after shutdown.
+type slowSession struct{ closeFailureSession }
+
+func (session *slowSession) Receive(ctx context.Context) ([]byte, error) {
+	<-ctx.Done()
+	time.Sleep(50 * time.Millisecond)
+	return nil, ctx.Err()
+}
+
+func TestCloseWithExpiredDeadlineStillReleasesTheStack(t *testing.T) {
+	stack, err := Open(context.Background(), &slowSession{}, Config{Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.1")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := stack.Close(ctx); err != nil || !stack.Released() {
+		t.Fatalf("close=%v released=%t", err, stack.Released())
+	}
+}

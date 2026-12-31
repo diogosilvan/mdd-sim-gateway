@@ -82,3 +82,31 @@ func TestInboxTrims(t *testing.T) {
 		t.Fatal(err, len(c.list))
 	}
 }
+
+func TestDeliveryReports(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "sms.jsonl")
+	b, err := openInbox(p, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const report = `{"event_id":"e%d","kind":"delivery","observed_at":"2026-01-02T03:04:05Z","message_id":"m-%d","state":"%s","rp_cause":%d}`
+	for i, x := range []struct {
+		state string
+		cause int
+	}{{"delivered", 0}, {"failed", 68}, {"failed", 68}} {
+		if c := post(b, "t", "POST", "/v1/provider/messages", fmt.Sprintf(report, min(i, 1), min(i, 1), x.state, x.cause)); c != 204 {
+			t.Fatal(c)
+		}
+	}
+	if b, err = openInbox(p, "t"); err != nil || len(b.list) != 0 || len(b.reports.list) != 2 {
+		t.Fatal("a report must not look like a received SMS, nor repeat", err)
+	}
+	if r := b.reports.list[1]; r.Message != "m-1" || r.State != "failed" || r.Cause != 68 {
+		t.Fatalf("%+v", r)
+	}
+	os.Remove(b.reports.path)
+	os.Mkdir(b.reports.path, 0o700) // makes writing fail
+	if c := post(b, "t", "POST", "/v1/provider/messages", fmt.Sprintf(report, 9, 9, "failed", 68)); c != 500 {
+		t.Fatal("confirmed a report that was not stored:", c)
+	}
+}

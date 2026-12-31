@@ -62,6 +62,8 @@ The provider starts idle. The line registers only when a client asks for it, for
 
 Each message is one JSON line with `id`, `at`, `from` and `text`. It is written to disk before the provider is told that it arrived. If writing fails, the provider keeps the message and tries again. Repeated messages are ignored, and the 500 to 1000 most recent ones are kept.
 
+The carrier's delivery reports about sent messages go to `delivery.jsonl`, in the same folder. An accepted message can still come back as `failed`.
+
 A long SMS is stored only when all its parts have arrived. If the provider stops before that, the parts already received are lost.
 
 ## Safety

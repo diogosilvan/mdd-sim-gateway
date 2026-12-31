@@ -71,6 +71,12 @@ Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Eac
 - **Change:** 481 ends the call in both directions, as RFC 3261, 15.1.1 requires. Any other refusal is still tried again.
 - **Result:** the problem was seen on a carrier. The change is simulated.
 
+### A line that lost its tunnel is always closed locally
+- **Files:** `internal/usernet/stack.go`, `cmd/mdd-sip/inbound.go`
+- **Problem:** when the network changed, signing off used the whole deadline. The local stack was then asked to close with no time left, and reported itself as still in use. Every later start was refused with `runtime_busy`, until the programs were restarted.
+- **Change:** the local stack has its own short deadline to finish. As a second protection, `mdd-sip` closes the old line again when a start is refused with `runtime_busy`.
+- **Result:** the problem was seen on a carrier, after a switch from 5G to 4G. The change is simulated.
+
 ### Audio stops as soon as the call is hung up
 - **Files:** `internal/ims/media_call.go`, `internal/ims/inbound_media_call.go`, `internal/browsermedia/handler.go`, `internal/service/call.go`, `upstream/vowifi-go/runtimehost/voiceclient/wire_flow.go`
 - **Problem:** the microphone stayed open until the carrier confirmed the hangup, which took about 3.5 seconds.

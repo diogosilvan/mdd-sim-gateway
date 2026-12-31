@@ -57,7 +57,15 @@ func (s *server) watch() {
 				start, cancel := context.WithTimeout(s.ctx, 65*time.Second)
 				_, err := s.engine.Start(start, vowifiipc.LifecycleRequest{OperationID: s.op("start")})
 				cancel()
-				if err != nil {
+				if code(err) == "runtime_busy" {
+					// A stop that ran out of time left the old line behind. Until it is closed
+					// again, every start is refused before it reaches the carrier.
+					stop, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+					_, err := s.engine.Stop(stop, vowifiipc.LifecycleRequest{OperationID: s.op("stop")})
+					cancel()
+					log.Printf("line: closing the previous one (%s)", outcome(err))
+					retry = time.Now().Add(5 * time.Second)
+				} else if err != nil {
 					// Every attempt authenticates with the carrier: wait longer each time.
 					log.Printf("line: registration failed (%s); next attempt in %s", code(err), backoff)
 					retry, backoff = time.Now().Add(backoff), min(backoff*3, 30*time.Minute)
@@ -98,6 +106,13 @@ func (s *server) watch() {
 			s.incoming(p)
 		}(*p)
 	}
+}
+
+func outcome(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return code(err)
 }
 
 func repair(status vowifiipc.Snapshot) time.Duration {

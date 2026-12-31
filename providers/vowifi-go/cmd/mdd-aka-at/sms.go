@@ -23,13 +23,16 @@ const (
 	maxSMSEvent = 64 << 10 // the provider limits the text to 16 KB
 )
 
-// smsEvent holds the provider fields that matter for a received message.
+// smsEvent holds the provider fields that matter for a received message or a delivery report.
 type smsEvent struct {
 	EventID    string    `json:"event_id"`
 	Kind       string    `json:"kind"`
 	ObservedAt time.Time `json:"observed_at"`
 	Sender     string    `json:"sender"`
 	Body       string    `json:"body"`
+	MessageID  string    `json:"message_id"`
+	State      string    `json:"state"`
+	RPCause    int       `json:"rp_cause"`
 }
 
 type smsRecord struct {
@@ -37,6 +40,10 @@ type smsRecord struct {
 	At   time.Time `json:"at"`
 	From string    `json:"from"`
 	Text string    `json:"text"`
+	// Only in the delivery reports.
+	Message string `json:"message,omitempty"`
+	State   string `json:"state,omitempty"`
+	Cause   int    `json:"cause,omitempty"`
 }
 
 // inbox takes the SMS that arrived over VoWiFi. The provider drops its own copy only after the
@@ -45,9 +52,19 @@ type inbox struct {
 	path, token string
 	mu          sync.Mutex
 	list        []smsRecord
+	reports     *inbox // what the carrier said later about the messages sent
 }
 
 func openInbox(path, token string) (*inbox, error) {
+	b, err := openRecords(path, token)
+	if err != nil {
+		return nil, err
+	}
+	b.reports, err = openRecords(filepath.Join(filepath.Dir(path), "delivery.jsonl"), token)
+	return b, err
+}
+
+func openRecords(path, token string) (*inbox, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -174,6 +191,19 @@ func (b *inbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Print("SMS stored")
+	}
+	if e.Kind == "delivery" && e.MessageID != "" {
+		if err := b.reports.add(smsRecord{ID: e.EventID, At: e.ObservedAt, Message: e.MessageID, State: e.State, Cause: e.RPCause}); err != nil {
+			log.Print("could not store a delivery report; the provider will try again")
+			http.Error(w, "storage", http.StatusInternalServerError)
+			return
+		}
+		switch e.State {
+		case "delivered":
+			log.Print("SMS delivered")
+		case "failed":
+			log.Printf("SMS not delivered: status 0x%02x", e.RPCause)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
