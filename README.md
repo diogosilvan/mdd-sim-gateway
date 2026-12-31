@@ -32,6 +32,8 @@ carrier ←— IPsec tunnel, SIP, AMR voice —→ mdd-vowifi ←→ mdd-sip ←
 | Deregistration was refused with status 500 | Renewals and deregistrations offer new security parameters, as 3GPP requires |
 | Renewal happened one minute before expiry, with no time to retry | It happens ten minutes before |
 | A single lost packet left the line or the tunnel open at the carrier | Unanswered deregistration and teardown are retried |
+| One repeated or damaged packet, or a moment without network, closed the tunnel | Both count as lost packets |
+| If the tunnel closed during a call, the line stayed blocked | The call is released, and `mdd-sip` restarts the line |
 | Some incoming calls made the provider status invalid | Call identifiers from the carrier are translated |
 | The microphone stayed open while the carrier confirmed a hangup | Audio stops at once, in both directions |
 | Choppy sound while the other person was silent | The gaps are filled with comfort noise |
@@ -60,8 +62,8 @@ Memory use on the router was about 28 MB for the provider at its peak and 9 MB f
 
 ### Known problems
 
-- **The tunnel closed after about 63 minutes, just as a call was answered.** The likely cause, not confirmed, is that the carrier asked for new tunnel keys: the provider refuses such requests by design. Its own key renewal is off by default; setting `network.rekey_minutes` and `network.ike_rekey_minutes` may avoid the problem, but has not been tried here.
-- **If the tunnel closes during a call, the line does not recover.** The provider waits for a hangup confirmation that can no longer arrive. Until this is fixed, `mdd-vowifi` has to be restarted.
+- **The tunnel closed after about 63 minutes, just as a call was answered.** The cause was not recorded. Two defects that could explain it are fixed, and the line can now recover after a loss, but the long test has not been repeated on a carrier. The next loss will leave its cause in the log.
+- **Key renewal requested by the carrier is still refused**, as in the original project. If the carrier then closes the tunnel, the line has to connect again. The provider's own key renewal is off by default; setting `network.rekey_minutes` and `network.ike_rekey_minutes` may avoid this, but has not been tried here.
 - **The provider sends voice at the lowest AMR rate** the carrier allows, unless the carrier asks for more.
 
 Do not rely on this software for unattended use.

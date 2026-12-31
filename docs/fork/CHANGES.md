@@ -22,6 +22,23 @@ Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Eac
 - **Change:** the same packet is sent up to three times. The log line `runtime_close deregister= inbound= tunnel=` names the step that failed, without addresses or identities.
 - **Result:** packet loss was simulated. The log line was used on a carrier.
 
+### One bad packet no longer closes the tunnel
+- **Files:** `internal/provider/provider.go`
+- **Problem:** a repeated, damaged or unexpected ESP packet was treated as a failure of the whole tunnel. Networks repeat and damage packets routinely. RFC 4303, 3.4 requires the receiver to discard them.
+- **Change:** the packet is discarded and counted. Real tunnel failures still close it.
+- **Result:** simulated. This is a possible cause of the tunnel loss seen on a carrier after 63 minutes, not a confirmed one.
+
+### Short network outages no longer close the tunnel
+- **Files:** `internal/outerudp/transport.go`
+- **Problem:** a single "network unreachable", "host unreachable" or "connection refused" error on the UDP socket closed an established tunnel. A mobile connection can report these for a moment while it changes cells.
+- **Change:** once the tunnel is established, such an error counts as a lost packet. The existing liveness check still decides when the tunnel is dead. Before that point, errors fail at once, as before.
+- **Result:** simulated. Also a possible cause of the same loss.
+
+### The reason for a tunnel loss is logged
+- **Files:** `internal/service/upstream.go`, `internal/swupeer/peer_ike.go`
+- **Change:** `tunnel_closed cause=` names the reason. `peer_ike_request` reports a refused key renewal or a request that ends the tunnel. Neither contains addresses or identities.
+- **Result:** not used on a carrier yet.
+
 ## Registration
 
 ### New security parameters when re-registering
@@ -41,6 +58,12 @@ Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Eac
 - **Problem:** an incoming call identified as `token@host`, which is common, made the whole status response invalid.
 - **Change:** the local API shows a stable derived identifier and maps it back when the call is answered or rejected.
 - **Result:** incoming calls were answered on a carrier. The translation itself has a unit test.
+
+### A call ends when its tunnel does
+- **Files:** `internal/service/call.go`, `internal/service/backend.go`
+- **Problem:** after the tunnel closed, the provider waited forever for a hangup confirmation that could no longer arrive. The call it kept blocked every recovery of the line.
+- **Change:** if the tunnel is closed or was declared dead, the call is released locally and the log says that the carrier did not confirm it. With a working tunnel, confirmation is still required.
+- **Result:** the problem was seen on a carrier. The change is simulated.
 
 ### Audio stops as soon as the call is hung up
 - **Files:** `internal/ims/media_call.go`, `internal/ims/inbound_media_call.go`, `internal/browsermedia/handler.go`, `internal/service/call.go`, `upstream/vowifi-go/runtimehost/voiceclient/wire_flow.go`
