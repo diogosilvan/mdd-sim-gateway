@@ -233,8 +233,12 @@ func ParseDNS(values []string) ([]netip.Addr, error) {
 	out := make([]netip.Addr, 0, len(values))
 	for _, value := range values {
 		address, err := netip.ParseAddr(strings.TrimSpace(value))
-		if err != nil || address.IsUnspecified() {
+		if err != nil {
 			return nil, fmt.Errorf("invalid inner DNS address %q", value)
+		}
+		// Vivo (724-11) answers the CFG_REQUEST with "::" when it has no inner DNS to offer.
+		if address.IsUnspecified() {
+			continue
 		}
 		out = append(out, address)
 	}
