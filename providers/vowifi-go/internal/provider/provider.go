@@ -15,6 +15,7 @@ import (
 	"time"
 
 	upstreamswu "github.com/boa-z/vowifi-go/engine/swu"
+	"github.com/boa-z/vowifi-go/engine/swu/esp"
 )
 
 var (
@@ -155,6 +156,15 @@ func (session *Session) Send(ctx context.Context, packet []byte) error {
 	return session.base.SendInnerPacket(ctx, append([]byte(nil), packet...))
 }
 
+// discardable reports a fault of one packet: repeated, damaged or not for this SA.
+// RFC 4303, 3.4 discards the packet and keeps the SA. The upstream session counts it.
+func discardable(err error) bool {
+	if errors.Is(err, upstreamswu.ErrChildSARetirement) || errors.Is(err, upstreamswu.ErrIKESAReplacement) {
+		return false
+	}
+	return errors.Is(err, esp.ErrReplay) || errors.Is(err, esp.ErrInvalidPacket) || errors.Is(err, upstreamswu.ErrUnsupportedInnerPacket)
+}
+
 func (session *Session) Receive(ctx context.Context) ([]byte, error) {
 	if session == nil || session.base == nil || session.closed.Load() {
 		return nil, ErrProviderSessionClose
@@ -162,11 +172,15 @@ func (session *Session) Receive(ctx context.Context) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	packet, err := session.base.ReadInnerPacket(ctx)
-	if err != nil {
-		return nil, err
+	for {
+		packet, err := session.base.ReadInnerPacket(ctx)
+		if err == nil {
+			return append([]byte(nil), packet.Payload...), nil
+		}
+		if !discardable(err) || ctx.Err() != nil {
+			return nil, err
+		}
 	}
-	return append([]byte(nil), packet.Payload...), nil
 }
 
 func (session *Session) PacketStats() upstreamswu.PacketTunnelStats {
