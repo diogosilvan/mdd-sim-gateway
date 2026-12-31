@@ -57,6 +57,7 @@ var (
 	callLine     = regexp.MustCompile(`\+CLCC:\s*\d+\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*"([^"]*)")?`)
 	registration = regexp.MustCompile(`\+CIREG:\s*\d+\s*,\s*(\d+)`)
 	final        = regexp.MustCompile(`(?m)^\s*OK\s*$`)
+	switchReply  = regexp.MustCompile(`(?i)set ims switch to ([01]), result is (-?\d+)`)
 	dialable     = regexp.MustCompile(`^\+?\d{8,15}$`)
 )
 
@@ -72,6 +73,12 @@ func calls(reply string) (list []modemCall, ok bool) {
 func registered(reply string) (yes, ok bool) {
 	m := registration.FindStringSubmatch(reply)
 	return m != nil && m[1] == "1", m != nil
+}
+
+// SwitchAccepted reads the firmware's reply to the request that turns VoLTE on or off.
+func SwitchAccepted(reply string, on bool) bool {
+	m := switchReply.FindStringSubmatch(reply)
+	return m != nil && (m[1] == "1") == on && m[2] == "0"
 }
 
 func wait(ctx context.Context, d time.Duration) error {
@@ -90,18 +97,21 @@ func (f *Factory) Start(ctx context.Context) (service.Runtime, error) {
 	if err != nil {
 		return nil, &service.StageError{Layer: "ims", Code: "volte_switch_unavailable", Err: err}
 	}
+	if !was { // the switch may be read late, but a registered modem had it on
+		was, _ = registered(f.Modem.AT(ctx, "AT+CIREG?"))
+	}
 	life, cancel := context.WithCancel(context.Background())
 	l := &line{f: f, ctx: life, cancel: cancel, restoreIMS: !was, done: make(chan struct{})}
 	fail := func(code string, err error) (service.Runtime, error) {
 		cancel()
 		undo, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer stop()
-		return nil, &service.StageError{Layer: "ims", Code: code, Err: errors.Join(err, l.restore(undo))}
+		err = errors.Join(err, l.restore(undo))
+		log.Printf("volte: not started, %s: %s", code, strings.ReplaceAll(err.Error(), "\n", "; "))
+		return nil, &service.StageError{Layer: "ims", Code: code, Err: err}
 	}
-	if !was {
-		if err = f.Modem.SetIMS(ctx, true); err != nil {
-			return fail("volte_switch_failed", err)
-		}
+	if err = f.Modem.SetIMS(ctx, true); err != nil {
+		return fail("volte_switch_failed", err)
 	}
 	limit, stop := context.WithTimeout(ctx, f.RegisterTimeout)
 	defer stop()

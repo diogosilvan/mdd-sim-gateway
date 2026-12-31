@@ -98,7 +98,7 @@ Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Eac
 ## New programs
 
 - **`cmd/mdd-aka-at`:** [AT SIM bridge](AT_SIM_BRIDGE.md). Used on a carrier under an earlier name; the version here has the same logic, translated and with a configurable AT program.
-- **`cmd/mdd-sip`:** [SIP extension](SIP_EXTENSION.md). Simulated only.
+- **`cmd/mdd-sip`:** [SIP extension](SIP_EXTENSION.md). Used with an Android phone on a carrier, over VoWiFi and VoLTE. G.722 with a real phone was not confirmed.
 
 ## Tests
 

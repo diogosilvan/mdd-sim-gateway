@@ -57,9 +57,9 @@ Tested in December 2026 with one line of one Brazilian carrier (724-11) on a TP-
 | Staying connected for 70 minutes | worked once with the current code; an earlier version lost the tunnel after 63 minutes, see below |
 | Incoming call after 63 minutes, past the first renewal | answered, and audio with sound was received without packet loss |
 | Staying connected for several hours | not tested |
-| `mdd-sip` with a real phone or a real carrier call | not tested, simulated carrier only |
+| `mdd-sip` with an Android phone, over VoWiFi and VoLTE | outgoing and incoming calls worked |
 | 16 kHz audio on a real call | not tested, simulated carrier only |
-| Sending SMS | not tested |
+| Sending SMS | the carrier accepted it, then reported it as not delivered (cause 0x44); reason unknown |
 
 Memory use on the router was about 28 MB for the provider at its peak and 9 MB for `mdd-aka-at`.
 

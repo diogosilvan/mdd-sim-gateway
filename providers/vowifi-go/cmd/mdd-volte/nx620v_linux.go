@@ -282,14 +282,15 @@ func (router) IMS(ctx context.Context) (bool, error) {
 	return false, errors.New("the firmware did not tell the state of VoLTE")
 }
 
-func (r router) SetIMS(ctx context.Context, on bool) error {
+func (router) SetIMS(ctx context.Context, on bool) error {
 	value := "0"
 	if on {
 		value = "1"
 	}
-	run(ctx, cli, "set_ims_switch", value)
-	if now, err := r.IMS(ctx); err != nil || now != on {
-		return errors.Join(errors.New("the VoLTE switch did not change"), err)
+	// Reading the switch back right away may still give the old value. The reply to the request says
+	// whether it was accepted, and the caller waits for the registration.
+	if reply := run(ctx, cli, "set_ims_switch", value); !volte.SwitchAccepted(reply, on) {
+		return fmt.Errorf("the firmware did not accept the VoLTE switch: %.120q", reply)
 	}
 	return nil
 }

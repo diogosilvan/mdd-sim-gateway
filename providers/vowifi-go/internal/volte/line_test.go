@@ -17,6 +17,7 @@ type modem struct {
 	mu                            sync.Mutex
 	ims, voice                    bool
 	neverRegisters, noVoice, deaf bool
+	lateSwitch                    bool // the switch still reads off after it was turned on
 	state                         string
 	dialed                        int
 }
@@ -44,7 +45,7 @@ func (m *modem) set(s string) { m.mu.Lock(); m.state = s; m.mu.Unlock() }
 func (m *modem) IMS(context.Context) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.ims, nil
+	return m.ims && !m.lateSwitch, nil
 }
 func (m *modem) SetIMS(_ context.Context, on bool) error {
 	m.mu.Lock()
@@ -92,6 +93,7 @@ func rig(m *modem, c *card) *Factory {
 func TestRestore(t *testing.T) {
 	for name, m := range map[string]*modem{
 		"normal": {}, "does not register": {neverRegisters: true}, "no voice path": {noVoice: true}, "already on": {ims: true, voice: true},
+		"switch read late": {lateSwitch: true}, "already on, read late": {ims: true, voice: true, lateSwitch: true},
 	} {
 		was := m.ims
 		r, err := rig(m, &card{}).Start(context.Background())
@@ -181,5 +183,18 @@ func TestRefusedNumbers(t *testing.T) {
 	}
 	if m.dialed != 0 {
 		t.Error("dialed")
+	}
+}
+
+// The replies are the ones of the NX620v firmware.
+func TestSwitchAccepted(t *testing.T) {
+	const reply = "Set ims switch to 1, result is 0.\n!!!You may reboot modem to take ims switch effect!!!\n"
+	if !SwitchAccepted(reply, true) || SwitchAccepted(reply, false) {
+		t.Error("misread an accepted request")
+	}
+	for _, r := range []string{"", "Set ims switch to 1, result is -1.", "Set ims switch to 1, result is 2."} {
+		if SwitchAccepted(r, true) {
+			t.Errorf("accepted %q", r)
+		}
 	}
 }
