@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -778,9 +779,31 @@ func (m *imsRegistrationMaintenance) Close(ctx context.Context) error {
 	m.mu.Unlock()
 	var deregisterErr error
 	if registered {
-		_, deregisterErr = m.session.Deregister(ctx, req)
+		deregisterErr = m.deregister(ctx, req)
 	}
 	return errors.Join(deregisterErr, cleanupIMSRegistrationSecurityPlans(ctx, m.session.SecurityPlanInstaller), m.flow.Close())
+}
+
+// deregister repeats an unanswered request once, on a fresh connection. Removing a
+// binding is idempotent, while a lost request leaves the line registered until it
+// expires. A SIP refusal is an answer and is never repeated.
+func (m *imsRegistrationMaintenance) deregister(ctx context.Context, req voiceclient.DeregisterRequest) error {
+	limit := 5 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	first, cancel := context.WithTimeout(ctx, limit)
+	_, err := m.session.Deregister(first, req)
+	cancel()
+	if err == nil || ctx.Err() != nil || errors.Is(err, voiceclient.ErrRegistrationRejected) {
+		return err
+	}
+	req.CSeq += 3 // the first attempt may have used up to three
+	_, retryErr := m.session.Deregister(ctx, req)
+	if retryErr != nil {
+		return errors.Join(err, retryErr)
+	}
+	return nil
 }
 
 func cleanupIMSRegistrationSecurityPlans(ctx context.Context, installer voiceclient.SecurityPlanInstaller) error {
@@ -880,6 +903,7 @@ func (m *imsRegistrationMaintenance) refreshLocked(ctx context.Context) error {
 	m.mu.Unlock()
 
 	result, err := m.session.Refresh(ctx, req)
+	log.Printf("ims_refresh status=%d attempts=%d failed=%t", result.StatusCode, result.Attempts, err != nil)
 	if err != nil {
 		m.mu.Lock()
 		m.refreshing = false
@@ -1256,12 +1280,11 @@ func imsRegistrationRefreshDelay(config WireIMSRegistrar, bindingExpires, sessio
 	ttl := time.Duration(expires) * time.Second
 	lead := config.RefreshLead
 	if lead <= 0 {
-		lead = ttl / 10
-		if lead < 5*time.Second {
-			lead = 5 * time.Second
-		}
-		if lead > time.Minute {
-			lead = time.Minute
+		// TS 24.229 5.1.1.4.1: 600 s before a registration of more than 1200 s
+		// expires, or halfway through a shorter one, so a failure can be retried.
+		lead = ttl / 2
+		if ttl > 1200*time.Second {
+			lead = 600 * time.Second
 		}
 	}
 	delay := ttl - lead
