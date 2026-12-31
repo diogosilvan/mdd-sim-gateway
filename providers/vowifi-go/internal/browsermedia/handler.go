@@ -28,7 +28,7 @@ import (
 )
 
 const (
-	PCMFrameBytes      = 320
+	PCMFrameBytes      = media.PCMFrameBytes
 	defaultMaxSessions = 16
 	messageLimit       = 4096
 	helloTimeout       = 5 * time.Second
@@ -59,6 +59,7 @@ type Session struct {
 	streamCancel    context.CancelFunc
 	stream          Stream
 	muted           bool
+	frameBytes      int // Fixed by the first hello: 8 or 16 kHz.
 	connected       bool
 	claiming        bool
 	protocolReady   bool
@@ -280,6 +281,9 @@ func (session *Session) AttachStream(stream Stream) error {
 	if !session.ready || !session.connected || !session.protocolReady || session.stream != nil {
 		return errors.New("browser media session is not attachable")
 	}
+	if wide, ok := stream.(interface{ SetWide(bool) }); ok {
+		wide.SetWide(session.frameBytes == media.WidePCMFrameBytes)
+	}
 	session.stream = stream
 	session.startStreamPumpLocked()
 	session.signalChangeLocked()
@@ -340,7 +344,8 @@ func (session *Session) pumpDownlink(ctx context.Context, stream Stream, socket 
 	ticker := time.NewTicker(media.FrameDuration)
 	defer ticker.Stop()
 	lastPCM := time.Now()
-	silence := make([]byte, PCMFrameBytes)
+	frameBytes := session.pcmFrameBytes()
+	silence := make([]byte, frameBytes)
 	pcm, failures := stream.PCM(), stream.Errors()
 	for {
 		// A silent live stream is not a lost client. Only client messages may
@@ -376,13 +381,14 @@ func (session *Session) pumpDownlink(ctx context.Context, stream Stream, socket 
 		if !ok || ctx.Err() != nil || !session.currentSocket(socket, epoch) {
 			return
 		}
-		if len(frame.Data) != PCMFrameBytes {
+		data, err := media.ResampleFrame(frame.Data, frameBytes)
+		if err != nil {
 			continue
 		}
 		if !padding {
 			lastPCM = time.Now()
 		}
-		if err := socket.Write(ctx, websocket.MessageBinary, frame.Data); err != nil {
+		if err := socket.Write(ctx, websocket.MessageBinary, data); err != nil {
 			return
 		}
 	}
@@ -438,7 +444,7 @@ func (session *Session) serve(ctx context.Context, socket *websocket.Conn, recon
 	}
 	var hello helloMessage
 	if kind != websocket.MessageText || decodeStrict(payload, &hello) != nil || hello.Version != 1 ||
-		hello.SessionID != session.ID || !session.validHello(hello, reconnecting) {
+		hello.SessionID != session.ID || !session.validHello(hello, reconnecting) || !session.selectRate(hello.SampleRate, reconnecting) {
 		return errors.New("browser media protocol v1 hello required")
 	}
 	challenge, err := newChallenge()
@@ -486,7 +492,7 @@ func (session *Session) serve(ctx context.Context, socket *websocket.Conn, recon
 		session.touch()
 		switch kind {
 		case websocket.MessageBinary:
-			if len(payload) != PCMFrameBytes {
+			if len(payload) != session.pcmFrameBytes() {
 				return errors.New("browser sent an invalid PCM frame")
 			}
 			stream := session.currentStream()
@@ -535,6 +541,32 @@ func (session *Session) serve(ctx context.Context, socket *websocket.Conn, recon
 			readySent = true
 		}
 	}
+}
+
+// selectRate keeps 8 kHz for clients that do not ask for anything else. A resumed
+// session cannot change the rate of its live stream.
+func (session *Session) selectRate(rate int, reconnecting bool) bool {
+	size := media.PCMFrameBytes
+	switch rate {
+	case 0, media.SampleRate:
+	case media.WideSampleRate:
+		size = media.WidePCMFrameBytes
+	default:
+		return false
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if reconnecting {
+		return rate == 0 || size == session.frameBytes
+	}
+	session.frameBytes = size
+	return true
+}
+
+func (session *Session) pcmFrameBytes() int {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	return session.frameBytes
 }
 
 func (session *Session) validHello(hello helloMessage, reconnecting bool) bool {
@@ -615,6 +647,7 @@ type helloMessage struct {
 	Ticket          string `json:"ticket"`
 	ResumeTicket    string `json:"resume_ticket"`
 	ConnectionEpoch uint64 `json:"connection_epoch"`
+	SampleRate      int    `json:"sample_rate"`
 }
 
 type evidenceMessage struct {

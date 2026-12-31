@@ -38,7 +38,8 @@ type amrWBCodec struct {
 	config          AMRWBConfig
 	mode            int
 	frame           uint64
-	silent          bool // The peer is in DTX; only the receive path uses it.
+	silent          bool        // The peer is in DTX; only the receive path uses it.
+	wide            atomic.Bool // Deliver 16 kHz PCM instead of 8 kHz.
 	close           sync.Once
 }
 
@@ -70,7 +71,7 @@ func (codec *amrWBCodec) EncodePCM(pcm []byte) ([]byte, error) {
 		return nil, ErrClosed
 	}
 	var samples [amrWBFrameSamples]int16
-	upsampled, err := resample8kTo16kPCM(pcm, samples[:0])
+	upsampled, err := wideSamples(pcm, samples[:0])
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +110,9 @@ func (codec *amrWBCodec) DecodeRTP(payload []byte) ([]byte, error) {
 	}
 	codec.silent = frameType == 9 || frameType == 15
 	if frameType == 14 {
+		if codec.wide.Load() {
+			return make([]byte, WidePCMFrameBytes), nil
+		}
 		return make([]byte, PCMFrameBytes), nil
 	}
 	return codec.decode(storage)
@@ -135,8 +139,13 @@ func (codec *amrWBCodec) decode(storage []byte) ([]byte, error) {
 		(*C.uchar)(unsafe.Pointer(&input[0])),
 		(*C.short)(unsafe.Pointer(&synth[0])),
 	)
+	if codec.wide.Load() {
+		return packSamples(synth[:]), nil
+	}
 	return resample16kTo8kPCM(synth[:], nil)
 }
+
+func (codec *amrWBCodec) SetWide(wide bool) { codec.wide.Store(wide) }
 
 // Rates reports the encoder mode, the last mode the peer asked for (15: any) and the
 // last speech mode it sent, for the end-of-call log.

@@ -517,6 +517,13 @@ func (call *InboundMediaCall) WritePCM(frame []byte, capturedAt time.Time) (bool
 	return call.bridge.WritePCM(frame, capturedAt)
 }
 
+// SetWide selects 16 kHz PCM for calls whose codec carries it.
+func (call *InboundMediaCall) SetWide(wide bool) {
+	if call != nil {
+		call.bridge.SetWide(wide)
+	}
+}
+
 func (call *InboundMediaCall) PCM() <-chan media.PCMFrame {
 	if call == nil {
 		return (*media.Bridge)(nil).PCM()

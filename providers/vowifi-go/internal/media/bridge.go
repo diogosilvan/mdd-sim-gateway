@@ -149,6 +149,7 @@ type Bridge struct {
 	dtmfMu                    sync.Mutex
 	sendEnabled               bool
 	receiveEnabled            bool
+	wide                      bool
 	mediaRevision             uint64
 	sendAfter                 time.Time
 	stats                     Stats
@@ -320,6 +321,9 @@ func (bridge *Bridge) ConfigureNegotiatedMedia(codec Codec, payloadType uint8, a
 	bridge.codec = codec
 	bridge.payloadType = payloadType
 	bridge.frames = nextFrames
+	if codec, ok := nextFrames.(wideCodec); ok {
+		codec.SetWide(bridge.wide)
+	}
 	bridge.mu.Unlock()
 	if oldFrames != nil {
 		oldFrames.Close()
@@ -400,12 +404,16 @@ func (bridge *Bridge) Errors() <-chan error {
 }
 
 // WritePCM accepts one existing browser-contract frame: 160 little-endian
-// signed samples at 8 kHz. A stale or full queue drops only media, never the call.
+// signed samples at 8 kHz, or 320 at 16 kHz after SetWide. A stale or full queue
+// drops only media, never the call.
 func (bridge *Bridge) WritePCM(frame []byte, capturedAt time.Time) (bool, error) {
 	if bridge == nil || bridge.ctx.Err() != nil {
 		return false, ErrClosed
 	}
-	if len(frame) != PCMFrameBytes {
+	bridge.mu.Lock()
+	wide := bridge.wide
+	bridge.mu.Unlock()
+	if len(frame) != PCMFrameBytes && !(wide && len(frame) == WidePCMFrameBytes) {
 		return false, fmt.Errorf("%w: PCM frame must be %d bytes", ErrInvalidConfig, PCMFrameBytes)
 	}
 	if capturedAt.IsZero() {
@@ -525,6 +533,9 @@ func (bridge *Bridge) writeRTP(frame PCMFrame, silence bool) bool {
 		return true
 	}
 	bridge.mu.Unlock()
+	if _, ok := bridge.frames.(wideCodec); !ok && len(frame.Data) == WidePCMFrameBytes {
+		frame.Data, _ = ResampleFrame(frame.Data, PCMFrameBytes)
+	}
 	payload, err := bridge.frames.EncodePCM(frame.Data)
 	if err != nil {
 		if errors.Is(err, ErrClosed) || errors.Is(err, ErrInvalidConfig) {
