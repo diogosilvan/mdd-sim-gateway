@@ -131,11 +131,12 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*SessionResult, *Sess
 				peer.RetireIKE(old)
 			}
 		},
-		ChildSARekeyDHGroup:        ikev2.DHGroup2048BitMODP,
-		ResponderID:                ikev2.Identity{Type: ikev2.IDFQDN, Data: []byte(responderID)},
-		InitialContact:             true,
-		EAPOnlyAuth:                true,
-		ForceUDPEncapsulation:      cfg.ProxyURL != "",
+		ChildSARekeyDHGroup: ikev2.DHGroup2048BitMODP,
+		ResponderID:         ikev2.Identity{Type: ikev2.IDFQDN, Data: []byte(responderID)},
+		InitialContact:      true,
+		EAPOnlyAuth:         true,
+		// outerudp only carries ESP inside UDP, so always make the ePDG select it.
+		ForceUDPEncapsulation:      true,
 		AllowDeferredResponderAUTH: true,
 		DeviceIdentity:             FirstNonEmpty(cfg.Profile.IMEISV, cfg.Profile.IMEI),
 		SA:                         SWUIKEProposalForDH(ikev2.DHGroup2048BitMODP),
