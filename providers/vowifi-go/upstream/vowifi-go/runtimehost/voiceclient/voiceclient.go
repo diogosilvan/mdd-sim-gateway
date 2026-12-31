@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/md5"
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -1138,6 +1139,7 @@ func (s RegisterSession) Deregister(ctx context.Context, req DeregisterRequest) 
 	if cseq <= 0 {
 		cseq = 1
 	}
+	securityClients, securityClientHeader := s.renewedSecurityClients(req.Binding)
 	attempts := 0
 	sendDeregister := func(cseq int, authHeaderName, authz string, challengeHeaders map[string][]string) (RegisterResponse, error) {
 		msg := RegisterMessage{
@@ -1146,8 +1148,8 @@ func (s RegisterSession) Deregister(ctx context.Context, req DeregisterRequest) 
 		}
 		msg.Headers["Expires"] = "0"
 		msg.Headers["Contact"] = deregisterContactHeader(msg.Headers["Contact"])
-		if securityClient := strings.TrimSpace(req.Binding.SecurityClient); securityClient != "" {
-			msg.Headers["Security-Client"] = securityClient
+		if securityClientHeader != "" {
+			msg.Headers["Security-Client"] = securityClientHeader
 		}
 		if strings.TrimSpace(authHeaderName) != "" && strings.TrimSpace(authz) != "" {
 			msg.Headers[authHeaderName] = authz
@@ -1187,7 +1189,7 @@ func (s RegisterSession) Deregister(ctx context.Context, req DeregisterRequest) 
 	if err != nil {
 		return deregisterFailureResult(resp, attempts), err
 	}
-	securityReq, securityOK, err := s.installChallengeSecurityPlan(ctx, resp.Headers, securityClientsFromBinding(req.Binding), akaKeys)
+	securityReq, securityOK, err := s.installChallengeSecurityPlan(ctx, resp.Headers, securityClients, akaKeys)
 	if err != nil {
 		return deregisterFailureResult(resp, attempts), err
 	}
@@ -1223,7 +1225,7 @@ func (s RegisterSession) Deregister(ctx context.Context, req DeregisterRequest) 
 		if err != nil {
 			return deregisterFailureResult(resp2, attempts), err
 		}
-		securityReq, securityOK, err = s.installChallengeSecurityPlan(ctx, resp2.Headers, securityClientsFromBinding(req.Binding), akaKeys)
+		securityReq, securityOK, err = s.installChallengeSecurityPlan(ctx, resp2.Headers, securityClients, akaKeys)
 		if err != nil {
 			return deregisterFailureResult(resp2, attempts), err
 		}
@@ -1275,6 +1277,7 @@ func (s RegisterSession) Refresh(ctx context.Context, req RefreshRequest) (Refre
 	if expires <= 0 {
 		expires = 3600
 	}
+	securityClients, securityClientHeader := s.renewedSecurityClients(req.Binding)
 	attempts := 0
 	sendRefresh := func(cseq int, authHeaderName, authz string, challengeHeaders map[string][]string) (RegisterResponse, error) {
 		msg := RegisterMessage{
@@ -1282,8 +1285,8 @@ func (s RegisterSession) Refresh(ctx context.Context, req RefreshRequest) (Refre
 			Headers: BuildRegisterHeaders(s.Profile, contactURI, callID, strconv.Itoa(cseq)),
 		}
 		msg.Headers["Expires"] = strconv.Itoa(expires)
-		if securityClient := strings.TrimSpace(req.Binding.SecurityClient); securityClient != "" {
-			msg.Headers["Security-Client"] = securityClient
+		if securityClientHeader != "" {
+			msg.Headers["Security-Client"] = securityClientHeader
 		}
 		if strings.TrimSpace(authHeaderName) != "" && strings.TrimSpace(authz) != "" {
 			msg.Headers[authHeaderName] = authz
@@ -1373,7 +1376,7 @@ func (s RegisterSession) Refresh(ctx context.Context, req RefreshRequest) (Refre
 	} else {
 		authState = newDigestAuthState(authHeaderName, ch, authInput, authz)
 	}
-	securityReq, securityOK, err := s.installChallengeSecurityPlan(ctx, resp.Headers, securityClientsFromBinding(req.Binding), akaKeys)
+	securityReq, securityOK, err := s.installChallengeSecurityPlan(ctx, resp.Headers, securityClients, akaKeys)
 	if err != nil {
 		return refreshFailureResult(resp, attempts, authz, authHeaderName, authState), err
 	}
@@ -1412,7 +1415,7 @@ func (s RegisterSession) Refresh(ctx context.Context, req RefreshRequest) (Refre
 		}
 		authState = newDigestAuthState(authHeaderName, ch, authInput, authz)
 		challengeHeaders = resp2.Headers
-		securityReq, securityOK, err = s.installChallengeSecurityPlan(ctx, challengeHeaders, securityClientsFromBinding(req.Binding), akaKeys)
+		securityReq, securityOK, err = s.installChallengeSecurityPlan(ctx, challengeHeaders, securityClients, akaKeys)
 		if err != nil {
 			return refreshFailureResult(resp2, attempts, authz, authHeaderName, authState), err
 		}
@@ -1433,7 +1436,7 @@ func (s RegisterSession) Refresh(ctx context.Context, req RefreshRequest) (Refre
 	if err != nil {
 		return RefreshResult{Attempts: attempts, AuthHeader: authz, AuthHeaderName: authHeaderName, AuthState: authState}, err
 	}
-	resultBinding := mergeRefreshBinding(req.Binding, buildRegistrationBindingForClients(s.Profile, contactURI, resp2, expires, securityClientsFromBinding(req.Binding), challengeHeaders))
+	resultBinding := mergeRefreshBinding(req.Binding, buildRegistrationBindingForClients(s.Profile, contactURI, resp2, expires, securityClients, challengeHeaders))
 	result := RefreshResult{
 		Refreshed:      isSIPSuccess(resp2.StatusCode),
 		StatusCode:     resp2.StatusCode,
@@ -1457,6 +1460,33 @@ func (s RegisterSession) Refresh(ctx context.Context, req RefreshRequest) (Refre
 	}
 	result.Binding = bindDigestAuthWithChallengeInput(result.Binding, authHeaderName, authz, result.AuthState, s.digestChallengeInputFunc())
 	return result, nil
+}
+
+// renewedSecurityClients offers new SPIs and a new protected client port, as TS 24.229
+// 5.1.1.4.2 and 5.1.1.6.2 require of every REGISTER sent over an established security
+// association. The protected server port, and so the Contact, stays. The offer only takes
+// effect if the network challenges the request.
+func (s RegisterSession) renewedSecurityClients(binding RegistrationBinding) ([]SecurityAgreement, string) {
+	current := securityClientsFromBinding(binding)
+	if len(current) == 0 || len(trimHeaderValues(binding.SecurityVerify)) == 0 {
+		return current, strings.TrimSpace(binding.SecurityClient)
+	}
+	random := s.SecurityRandom
+	if random == nil {
+		random = cryptorand.Reader
+	}
+	renewed := make([]SecurityAgreement, len(current))
+	for i, agreement := range current {
+		used := agreement.PortClient
+		agreement.SPIClient, agreement.SPIServer = randomSecuritySPI(random), randomSecuritySPI(random)
+		for range 8 {
+			if agreement.PortClient = randomSecurityPort(random, agreement.PortServer); agreement.PortClient != used {
+				break
+			}
+		}
+		renewed[i] = agreement
+	}
+	return renewed, BuildSecurityClientHeaderList(renewed)
 }
 
 func (s RegisterSession) securityClientAgreements() []SecurityAgreement {

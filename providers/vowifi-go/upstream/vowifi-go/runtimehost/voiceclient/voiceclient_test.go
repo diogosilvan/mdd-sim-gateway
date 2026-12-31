@@ -1896,7 +1896,8 @@ func TestRegisterSessionDeregisterRetriesDigestChallenge(t *testing.T) {
 	}
 	first := transport.requests[0].Headers
 	if first["Expires"] != "0" || first["CSeq"] != "9 REGISTER" || !strings.Contains(first["Contact"], "expires=0") ||
-		first["Security-Client"] != "ipsec-3gpp;alg=hmac-sha-1-96;ealg=null;spi-c=101;spi-s=102;port-c=5062;port-s=5063" ||
+		strings.Contains(first["Security-Client"], "spi-c=101;") || strings.Contains(first["Security-Client"], "spi-s=102;") ||
+		strings.Contains(first["Security-Client"], "port-c=5062;") || !strings.HasSuffix(first["Security-Client"], "port-s=5063") || // TS 24.229 5.1.1.6.2 d)
 		!strings.Contains(first["Security-Verify"], "spi-c=501") {
 		t.Fatalf("first deregister headers=%+v", first)
 	}
