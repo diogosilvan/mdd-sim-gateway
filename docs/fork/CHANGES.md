@@ -1,0 +1,76 @@
+# Changes in this fork
+
+Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Each item below is one commit, with its tests, so it can be reviewed or reused on its own.
+
+"Seen on a carrier" means observed on one line of one Brazilian carrier (724-11). "Simulated" means tested against a simulated carrier only. Paths are relative to `providers/vowifi-go`.
+
+## Tunnel
+
+### NAT detection is always announced
+- **Files:** `internal/swuruntime/bootstrap.go`
+- **Problem:** without the two NAT detection notifications, the carrier's gateway may send ESP packets outside UDP. They do not cross carrier-grade NAT, and the provider can only read ESP inside UDP. The tunnel opened, but nothing came back.
+- **Result:** seen on a carrier. Registration got no answer before the change and succeeded after it.
+
+### Empty inner DNS addresses are ignored
+- **Files:** `internal/swuruntime/carrier.go`
+- **Problem:** the carrier returned `::` as its DNS server, and the provider treated that as an error and gave up.
+- **Result:** seen on a carrier.
+
+### Tunnel teardown is retransmitted
+- **Files:** `upstream/vowifi-go/engine/swu/ike_tunnel_manager.go`, `internal/service/upstream.go`, `internal/service/backend.go`
+- **Problem:** one lost packet left the tunnel open at the carrier, and every shutdown failure had the same description.
+- **Change:** the same packet is sent up to three times. The log line `runtime_close deregister= inbound= tunnel=` names the step that failed, without addresses or identities.
+- **Result:** packet loss was simulated. The log line was used on a carrier.
+
+## Registration
+
+### New security parameters when re-registering
+- **Files:** `upstream/vowifi-go/runtimehost/voiceclient/voiceclient.go`
+- **Problem:** 3GPP TS 24.229 (5.1.1.4.2 and 5.1.1.6.2) requires new SPIs and a new protected client port in each REGISTER sent over an existing security association. The provider repeated the old ones.
+- **Result:** seen on a carrier. Deregistration was refused with status 500 before the change and accepted after it.
+
+### Earlier renewal, and one retry of a lost deregistration
+- **Files:** `upstream/vowifi-go/runtimehost/imsregistrar.go`
+- **Change:** the line is renewed 600 seconds before a registration longer than 1200 seconds expires, or halfway through a shorter one (TS 24.229, 5.1.1.4.1). A deregistration that gets no answer is repeated once. A refusal is never repeated.
+- **Result:** one renewal was accepted by a carrier. The retry is simulated.
+
+## Calls
+
+### Carrier call identifiers are translated
+- **Files:** `internal/service/upstream.go`
+- **Problem:** an incoming call identified as `token@host`, which is common, made the whole status response invalid.
+- **Change:** the local API shows a stable derived identifier and maps it back when the call is answered or rejected.
+- **Result:** incoming calls were answered on a carrier. The translation itself has a unit test.
+
+### Audio stops as soon as the call is hung up
+- **Files:** `internal/ims/media_call.go`, `internal/ims/inbound_media_call.go`, `internal/browsermedia/handler.go`, `internal/service/call.go`, `upstream/vowifi-go/runtimehost/voiceclient/wire_flow.go`
+- **Problem:** the microphone stayed open until the carrier confirmed the hangup, which took about 3.5 seconds.
+- **Change:** follows RFC 3261, 15.1.1. `call_end` and `sip_bye` log how long the confirmation took.
+- **Result:** the behaviour is simulated. The delay was seen on a carrier.
+
+### Comfort noise while the other person is silent
+- **Files:** `internal/media/bridge.go`, `internal/media/amrnb_opencore.go`, `internal/media/amrwb_opencore.go`
+- **Problem:** a mobile phone stops sending speech during silence and sends one update every 160 ms. Playing only those updates sounded choppy.
+- **Change:** the codec's own comfort noise fills the gaps, for at most one second without packets. `call_media` and `call_rates` log totals at the end of a call.
+- **Result:** seen on a carrier. The sound was choppy before the change and clean after it.
+
+### 16 kHz audio for media clients
+- **Files:** `internal/media/wideband.go`, `internal/media/bridge.go`, `internal/media/amrwb_opencore.go`, `internal/browsermedia/handler.go`, `internal/ims/media_call.go`, `internal/ims/inbound_media_call.go`
+- **Problem:** AMR-WB calls were always reduced to 8 kHz.
+- **Change:** a client that sends `"sample_rate": 16000` in `browser.media.hello` exchanges 20 ms frames of 640 bytes. Narrowband calls are converted. Clients that do not ask keep the 320-byte frames.
+- **Result:** simulated. A 5.5 kHz tone, which 8 kHz audio cannot carry, crosses the whole path.
+
+## New programs
+
+- **`cmd/mdd-aka-at`:** [AT SIM bridge](AT_SIM_BRIDGE.md). Used on a carrier under an earlier name; the version here has the same logic, translated and with a configurable AT program.
+- **`cmd/mdd-sip`:** [SIP extension](SIP_EXTENSION.md). Simulated only.
+
+## Tests
+
+```sh
+cd providers/vowifi-go
+go test ./cmd/mdd-aka-at ./cmd/mdd-sip ./internal/...
+(cd upstream/vowifi-go && go test ./engine/swu ./runtimehost/...)
+```
+
+Several tests need cgo and the AMR libraries. On Windows, `TestBoltOperationStoreRepairsFileMode` and `TestLoadConfigRequiresStrictJSONAndPrivateFile` also fail in the original project, because they check Unix file permissions.
