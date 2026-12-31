@@ -475,6 +475,9 @@ func (call *InboundMediaCall) End(ctx context.Context) (voicehost.DialogInfoResu
 	if closeErr := <-mediaClosed; closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
+	if err == nil && result.StatusCode == 481 {
+		result.Accepted = true // the dialog is already gone, here or at the carrier: nothing is left to end
+	}
 	if err == nil && result.Accepted {
 		call.ended, call.endResult = true, result
 		if call.onEnded != nil {

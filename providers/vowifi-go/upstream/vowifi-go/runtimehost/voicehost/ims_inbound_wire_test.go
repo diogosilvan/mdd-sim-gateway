@@ -2793,3 +2793,38 @@ func assertNoUDPWireResponse(t *testing.T, conn net.Conn, wait time.Duration) {
 		t.Fatalf("UDP Read() error = %v", err)
 	}
 }
+
+// A carrier answered the first BYE with 487 and every later one with 481. Refusing the 481 kept the
+// ended call, and the line, busy forever.
+func TestIMSInboundWireServerEndsDialogTheCarrierNoLongerHas(t *testing.T) {
+	client := newWireInboundTransport([]voiceclient.SIPResponse{{
+		StatusCode: 200, Reason: "OK",
+		Headers: map[string][]string{"To": {"<sip:user@ims.example>;tag=browser-tag"}, "Contact": {"<sip:browser@127.0.0.1:5070>"}},
+		Body:    []byte(sampleSDP("127.0.0.1", 4002)),
+	}})
+	carrier := newWireInboundTransport([]voiceclient.SIPResponse{
+		{StatusCode: 487, Reason: "Request Terminated"},
+		{StatusCode: 481, Reason: "Call/Transaction Does Not Exist"},
+	})
+	server := &IMSInboundWireServer{
+		Agent: &IMSInboundAgent{
+			ClientTransport: client, ClientContactURI: "sip:browser@127.0.0.1:5070", LocalContactURI: "sip:user@10.0.0.2:5060",
+		},
+		CarrierTransport: carrier, ContactURI: "sip:user@10.0.0.2:5060", LocalTag: "mdd-tag",
+	}
+	invite := parseWireIncoming(t, wireIMSInvite("carrier-call-gone", "INVITE", 3, []byte(sampleSDP("203.0.113.10", 49170))))
+	if responses, err := server.HandleRequest(context.Background(), invite); err != nil || len(responses) != 2 {
+		t.Fatalf("HandleRequest(INVITE) responses=%+v err=%v", responses, err)
+	}
+	if result, err := server.EndCarrierCallWithResult(context.Background(), "carrier-call-gone"); err == nil || result.Accepted || result.StatusCode != 487 {
+		t.Fatalf("first BYE result=%+v err=%v", result, err)
+	}
+	if result, err := server.EndCarrierCallWithResult(context.Background(), "carrier-call-gone"); err != nil || !result.Accepted || result.StatusCode != 481 {
+		t.Fatalf("second BYE result=%+v err=%v", result, err)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.carrierDialogs) != 0 {
+		t.Fatal("the ended dialog is still kept")
+	}
+}

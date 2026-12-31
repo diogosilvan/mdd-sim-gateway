@@ -187,6 +187,9 @@ func (call *MediaCall) End(ctx context.Context) (voicehost.DialogInfoResult, err
 		err = errors.Join(err, closeErr)
 	}
 	runCleanup := false
+	if err == nil && result.StatusCode == 481 {
+		result.Accepted = true // the dialog is already gone: nothing is left to end
+	}
 	if err == nil && result.Accepted {
 		call.ended = true
 		call.endResult = result

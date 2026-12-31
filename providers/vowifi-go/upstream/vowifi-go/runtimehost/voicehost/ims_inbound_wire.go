@@ -741,6 +741,11 @@ func (s *IMSInboundWireServer) EndCarrierCallWithResult(ctx context.Context, cal
 		Headers:    firstValueSIPHeaders(response.Headers),
 		Body:       append([]byte(nil), response.Body...),
 	}
+	if response.StatusCode == 481 {
+		// RFC 3261 section 15.1.1: a BYE answered with 481 means the dialog is over, as in
+		// IMSOutboundAgent.EndVoiceCallWithResult. Asking again can only get the same answer.
+		result.Accepted = true
+	}
 	if !result.Accepted {
 		s.releaseCarrierDialogEnd(callID)
 		return result, fmt.Errorf("IMS BYE rejected: %d %s", result.StatusCode, strings.TrimSpace(result.Reason))

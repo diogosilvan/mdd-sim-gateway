@@ -65,6 +65,12 @@ Base: `lovitus/mdd-sim-gateway` at `b857dc2`. Changes made in December 2026. Eac
 - **Change:** if the tunnel is closed or was declared dead, the call is released locally and the log says that the carrier did not confirm it. With a working tunnel, confirmation is still required.
 - **Result:** the problem was seen on a carrier. The change is simulated.
 
+### An incoming call that no longer exists is released
+- **Files:** `upstream/vowifi-go/runtimehost/voicehost/ims_inbound_wire.go`, `internal/ims/inbound_media_call.go`, `internal/ims/media_call.go`
+- **Problem:** a carrier answered the hangup of an incoming call with 487, and every later attempt with 481 (the call does not exist). The provider already treated 481 as the end of an outgoing call, but not of an incoming one. It repeated the hangup for 16 minutes and kept the line busy.
+- **Change:** 481 ends the call in both directions, as RFC 3261, 15.1.1 requires. Any other refusal is still tried again.
+- **Result:** the problem was seen on a carrier. The change is simulated.
+
 ### Audio stops as soon as the call is hung up
 - **Files:** `internal/ims/media_call.go`, `internal/ims/inbound_media_call.go`, `internal/browsermedia/handler.go`, `internal/service/call.go`, `upstream/vowifi-go/runtimehost/voiceclient/wire_flow.go`
 - **Problem:** the microphone stayed open until the carrier confirmed the hangup, which took about 3.5 seconds.
