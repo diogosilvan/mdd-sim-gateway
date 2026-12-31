@@ -517,6 +517,8 @@ func (m *IKEPacketTunnelManager) controlHandlers(transport ikev2.InitTransport, 
 	return closeHandler, mobikeHandler, control.rekeyChildSA, control.dpd, commit, ikeRekey
 }
 
+const teardownAttemptTimeout = 1500 * time.Millisecond
+
 type ikePacketTunnelControl struct {
 	ikeInstalled          func(ikev2.InitResult, ikev2.InitResult) error
 	ikeRetired            func(ikev2.InitResult)
@@ -564,8 +566,9 @@ func (c *ikePacketTunnelControl) close(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The owner allows about five seconds: repeat the same packet inside that window.
 	_, err = ikev2.RunInformationalExchange(ctx, ikev2.InformationalConfig{
-		Transport: c.transport,
+		Transport: ikev2.RetransmitTransport{Transport: c.transport, AttemptTimeout: teardownAttemptTimeout},
 		Init:      c.init,
 		Keys:      c.keys,
 		MessageID: messageID,

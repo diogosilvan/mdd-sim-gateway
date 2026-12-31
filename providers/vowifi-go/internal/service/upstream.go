@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +22,7 @@ import (
 	"github.com/boa-z/vowifi-go/runtimehost/identity"
 	"github.com/boa-z/vowifi-go/runtimehost/messaging"
 	"github.com/boa-z/vowifi-go/runtimehost/simauth"
+	"github.com/boa-z/vowifi-go/runtimehost/voiceclient"
 	"github.com/boa-z/vowifi-go/runtimehost/voicehost"
 	"github.com/lovitus/mdd-sim-gateway/go-runtime/agentlink"
 	"github.com/lovitus/mdd-sim-gateway/go-runtime/providermessages"
@@ -666,6 +669,7 @@ func (runtime *upstreamRuntime) Close(ctx context.Context) error {
 		registrationErr = registration.Close(ctx)
 	}
 	stackErr := runtime.stack.Close(ctx)
+	log.Printf("runtime_close deregister=%s inbound=%s tunnel=%s", closeCause(registrationErr), closeCause(inboundErr), closeCause(stackErr))
 	return classifyUpstreamClose(registrationErr, inboundErr, stackErr, runtime.stack.Released())
 }
 
@@ -675,16 +679,43 @@ func classifyUpstreamClose(registrationErr, inboundErr, stackErr error, stackRel
 		// The userspace stack owns the local packet session, sockets and packet
 		// protector. Once it confirms shutdown, SIP, IKE and remote transport
 		// errors cannot be repaired by retaining this runtime.
-		return &localResourcesReleasedError{cause: failure}
+		return &localResourcesReleasedError{cause: failure, deregistered: registrationErr == nil}
 	}
 	return failure
 }
 
-type localResourcesReleasedError struct{ cause error }
+var closeSIPStatus = regexp.MustCompile(`deregister (\d{3})\b`)
+
+// closeCause names a shutdown failure without copying addresses or identities.
+func closeCause(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, voiceclient.ErrRegistrationRejected):
+		if match := closeSIPStatus.FindStringSubmatch(err.Error()); match != nil {
+			return "sip_" + match[1]
+		}
+		return "sip_refused"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "no_answer"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return "transport_error"
+}
+
+type localResourcesReleasedError struct {
+	cause        error
+	deregistered bool
+}
 
 func (failure *localResourcesReleasedError) Error() string      { return failure.cause.Error() }
 func (failure *localResourcesReleasedError) Unwrap() error      { return failure.cause }
 func (*localResourcesReleasedError) LocalRuntimeReleased() bool { return true }
+
+// Deregistered reports that the carrier confirmed the SIP deregistration, so only a
+// later step, such as the tunnel teardown, went unanswered.
+func (failure *localResourcesReleasedError) Deregistered() bool { return failure.deregistered }
 
 var _ Factory = (*UpstreamFactory)(nil)
 var _ Runtime = (*upstreamRuntime)(nil)

@@ -349,7 +349,12 @@ func (backend *Backend) Stop(ctx context.Context, request vowifiipc.LifecycleReq
 		if errors.As(err, &released) && released.LocalRuntimeReleased() {
 			backend.runtime = nil
 			backend.activeCall = nil
-			backend.transitionLocked(vowifiipc.RuntimeStopped, "deregister_failed")
+			code := "deregister_failed"
+			var remote interface{ Deregistered() bool }
+			if errors.As(err, &remote) && remote.Deregistered() {
+				code = "tunnel_close_unconfirmed"
+			}
+			backend.transitionLocked(vowifiipc.RuntimeStopped, code)
 			result := vowifiipc.OperationResult{
 				OperationID: request.OperationID, Accepted: true, Code: "stopped_with_warning", Status: backend.snapshotLocked(),
 			}
