@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/boa-z/vowifi-go/engine/swu"
@@ -330,6 +331,17 @@ func (transport *Transport) Close(context.Context) error {
 	return nil
 }
 
+// lostDatagram reports a passing network fault on an established tunnel, such as
+// a mobile connection switching cells. UDP may lose packets: the layers above
+// repeat what matters, and the liveness check decides when the tunnel is dead.
+func (transport *Transport) lostDatagram(err error) bool {
+	passing := false
+	for _, errno := range []syscall.Errno{syscall.ECONNREFUSED, syscall.EHOSTUNREACH, syscall.ENETUNREACH, syscall.ENETDOWN, syscall.ENOBUFS} {
+		passing = passing || errors.Is(err, errno)
+	}
+	return passing && transport.SelectedRemote() != ""
+}
+
 func (transport *Transport) write(ctx context.Context, payload []byte) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -347,6 +359,9 @@ func (transport *Transport) write(ctx context.Context, payload []byte) error {
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
+		}
+		if transport.lostDatagram(err) {
+			return nil
 		}
 		return err
 	}
@@ -393,6 +408,14 @@ func (transport *Transport) readLoop(conn net.Conn) {
 	for {
 		n, err := conn.Read(buffer)
 		if err != nil {
+			if transport.lostDatagram(err) {
+				select {
+				case <-transport.done:
+					return
+				case <-time.After(50 * time.Millisecond):
+				}
+				continue
+			}
 			transport.fail(err)
 			return
 		}
