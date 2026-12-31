@@ -31,13 +31,15 @@ import (
 const amrNBSupported = true
 
 type amrNBCodec struct {
-	encoder       unsafe.Pointer
-	decoder       unsafe.Pointer
-	requestedMode atomic.Int32
-	config        AMRNBConfig
-	mode          int // Only the encoder goroutine advances the mode and frame phase.
-	frame         uint64
-	close         sync.Once
+	encoder         unsafe.Pointer
+	decoder         unsafe.Pointer
+	asked, received atomic.Int32
+	requestedMode   atomic.Int32
+	config          AMRNBConfig
+	mode            int // Only the encoder goroutine advances the mode and frame phase.
+	frame           uint64
+	silent          bool // The peer is in DTX; only the receive path uses it.
+	close           sync.Once
 }
 
 func openAMRNBCodec(config AMRNBConfig) (*amrNBCodec, error) {
@@ -98,13 +100,34 @@ func (codec *amrNBCodec) DecodeRTP(payload []byte) ([]byte, error) {
 	if err := codec.ValidateRTP(payload); err != nil {
 		return nil, err
 	}
-	storage, cmr, _, err := unpackAMRNBFrame(payload)
+	storage, cmr, frameType, err := unpackAMRNBFrame(payload)
 	if err != nil {
 		return nil, err
 	}
+	codec.asked.Store(int32(cmr))
+	if frameType <= 8 {
+		codec.received.Store(int32(frameType))
+	}
+	codec.silent = frameType == 8 || frameType == 15
 	if cmr >= 0 && cmr <= 7 && codec.config.ModeSet&(1<<cmr) != 0 {
 		codec.requestedMode.Store(int32(cmr))
 	}
+	return codec.decode(storage), nil
+}
+
+// ComfortPCM continues the comfort noise between the updates of a peer in DTX, or
+// returns nil when the peer is talking.
+func (codec *amrNBCodec) ComfortPCM() ([]byte, error) {
+	if codec == nil || codec.decoder == nil {
+		return nil, ErrClosed
+	}
+	if !codec.silent {
+		return nil, nil
+	}
+	return codec.decode([]byte{15<<3 | 1<<2}), nil // NO_DATA
+}
+
+func (codec *amrNBCodec) decode(storage []byte) []byte {
 	var input [64]C.uchar
 	for index, value := range storage {
 		input[index] = C.uchar(value)
@@ -115,7 +138,13 @@ func (codec *amrNBCodec) DecodeRTP(payload []byte) ([]byte, error) {
 	for index, sample := range samples {
 		binary.LittleEndian.PutUint16(pcm[index*2:], uint16(int16(sample)))
 	}
-	return pcm, nil
+	return pcm
+}
+
+// Rates reports the encoder mode, the last mode the peer asked for (15: any) and the
+// last speech mode it sent, for the end-of-call log.
+func (codec *amrNBCodec) Rates() (mode, asked, received int) {
+	return int(codec.mode), int(codec.asked.Load()), int(codec.received.Load())
 }
 
 func (codec *amrNBCodec) Close() {

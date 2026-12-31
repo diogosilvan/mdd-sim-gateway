@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/netip"
 	"sync"
@@ -108,6 +109,7 @@ type Stats struct {
 	RTPPacketsLost        uint64
 	PCMFramesDelivered    uint64
 	PCMFramesDropped      uint64
+	ComfortFrames         uint64
 	RTCPPacketsSent       uint64
 	RTCPPacketsReceived   uint64
 }
@@ -143,6 +145,7 @@ type Bridge struct {
 	txBuf                     []byte
 	consecutiveEncodeFailures int
 	rtpReadMu                 sync.Mutex
+	lastFrameAt               time.Time // guarded by rtpReadMu
 	dtmfMu                    sync.Mutex
 	sendEnabled               bool
 	receiveEnabled            bool
@@ -246,7 +249,8 @@ func Open(ctx context.Context, stack *usernet.Stack, config Config) (*Bridge, er
 	if rtpPeer != nil {
 		bridge.peerReadyOnce.Do(func() { close(bridge.peerReady) })
 	}
-	bridge.wait.Add(4)
+	bridge.wait.Add(5)
+	go bridge.fillSilence()
 	go bridge.sendRTP()
 	go bridge.receiveRTP()
 	go bridge.runRTCP()
@@ -261,6 +265,14 @@ func Open(ctx context.Context, stack *usernet.Stack, config Config) (*Bridge, er
 	go func() {
 		bridge.wait.Wait()
 		bridge.frames.Close()
+		if stats := bridge.Stats(); stats.RTPPacketsReceived+stats.RTPPacketsRejected > 0 {
+			if codec, ok := bridge.frames.(interface{ Rates() (int, int, int) }); ok {
+				mode, asked, received := codec.Rates()
+				log.Printf("call_rates codec=%s sent_mode=%d asked_mode=%d received_mode=%d", bridge.codec, mode, asked, received)
+			}
+			log.Printf("call_media codec=%s rtp_sent=%d rtp_received=%d lost=%d rejected=%d comfort=%d dropped=%d", bridge.codec,
+				stats.RTPPacketsSent, stats.RTPPacketsReceived, stats.RTPPacketsLost, stats.RTPPacketsRejected, stats.ComfortFrames, stats.PCMFramesDropped)
+		}
 		bridge.closeOutputOnce.Do(func() { close(bridge.out) })
 		close(bridge.errors)
 		close(bridge.done)
@@ -736,15 +748,56 @@ func (bridge *Bridge) receivePacket(wire []byte, source net.Addr) {
 		bridge.changeStats(func(stats *Stats) { stats.RTPPacketsRejected++ })
 		return
 	}
-	frame := PCMFrame{Data: pcm, CapturedAt: time.Now()}
+	bridge.lastFrameAt = time.Now()
+	bridge.changeStats(func(stats *Stats) { stats.RTPPacketsReceived++ })
+	bridge.deliver(PCMFrame{Data: pcm, CapturedAt: bridge.lastFrameAt})
+}
+
+// A phone that detects silence stops sending speech and only updates its comfort
+// noise every 160 ms. fillSilence plays that noise in between, for at most
+// comfortLimit without a packet; otherwise the listener hears a pulsing sound.
+const comfortLimit = time.Second
+
+type comfortCodec interface{ ComfortPCM() ([]byte, error) }
+
+func (bridge *Bridge) fillSilence() {
+	defer bridge.wait.Done()
+	ticker := time.NewTicker(FrameDuration / 2)
+	defer ticker.Stop()
+	var filled time.Duration
+	var previous time.Time
+	for {
+		select {
+		case <-bridge.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		bridge.rtpReadMu.Lock()
+		if bridge.lastFrameAt != previous {
+			previous, filled = bridge.lastFrameAt, 0
+		}
+		codec, supported := bridge.frames.(comfortCodec)
+		bridge.mu.Lock()
+		enabled := bridge.receiveEnabled
+		bridge.mu.Unlock()
+		// Half a frame of tolerance leaves room for a punctual packet.
+		if supported && enabled && !previous.IsZero() && filled < comfortLimit && time.Since(previous) >= filled+FrameDuration*3/2 {
+			if pcm, err := codec.ComfortPCM(); err == nil && pcm != nil {
+				bridge.changeStats(func(stats *Stats) { stats.ComfortFrames++ })
+				bridge.deliver(PCMFrame{Data: pcm, CapturedAt: time.Now()})
+			}
+			filled += FrameDuration
+		}
+		bridge.rtpReadMu.Unlock()
+	}
+}
+
+func (bridge *Bridge) deliver(frame PCMFrame) {
 	select {
 	case <-bridge.ctx.Done():
 		return
 	case bridge.out <- frame:
-		bridge.changeStats(func(stats *Stats) {
-			stats.RTPPacketsReceived++
-			stats.PCMFramesDelivered++
-		})
+		bridge.changeStats(func(stats *Stats) { stats.PCMFramesDelivered++ })
 	default:
 		// Match the browser AudioWorklet: discard oldest audio so playback catches up.
 		select {
@@ -754,7 +807,6 @@ func (bridge *Bridge) receivePacket(wire []byte, source net.Addr) {
 		select {
 		case bridge.out <- frame:
 			bridge.changeStats(func(stats *Stats) {
-				stats.RTPPacketsReceived++
 				stats.PCMFramesDelivered++
 				stats.PCMFramesDropped++
 			})

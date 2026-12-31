@@ -31,13 +31,15 @@ import (
 const amrWBSupported = true
 
 type amrWBCodec struct {
-	encoder       unsafe.Pointer
-	decoder       unsafe.Pointer
-	requestedMode atomic.Int32
-	config        AMRWBConfig
-	mode          int
-	frame         uint64
-	close         sync.Once
+	encoder         unsafe.Pointer
+	decoder         unsafe.Pointer
+	asked, received atomic.Int32
+	requestedMode   atomic.Int32
+	config          AMRWBConfig
+	mode            int
+	frame           uint64
+	silent          bool // The peer is in DTX; only the receive path uses it.
+	close           sync.Once
 }
 
 func openAMRWBCodec(config AMRWBConfig) (frameCodec, error) {
@@ -101,16 +103,45 @@ func (codec *amrWBCodec) DecodeRTP(payload []byte) ([]byte, error) {
 	if cmr >= 0 && cmr <= 8 && codec.config.ModeSet&(1<<uint(cmr)) != 0 {
 		codec.requestedMode.Store(int32(cmr))
 	}
-	var synth [amrWBFrameSamples]int16
-	if frameType == 14 || frameType == 15 {
+	codec.asked.Store(int32(cmr))
+	if frameType <= 8 {
+		codec.received.Store(int32(frameType))
+	}
+	codec.silent = frameType == 9 || frameType == 15
+	if frameType == 14 {
 		return make([]byte, PCMFrameBytes), nil
 	}
+	return codec.decode(storage)
+}
+
+// ComfortPCM continues the comfort noise between the updates of a peer in DTX, or
+// returns nil when the peer is talking.
+func (codec *amrWBCodec) ComfortPCM() ([]byte, error) {
+	if codec == nil || codec.decoder == nil {
+		return nil, ErrClosed
+	}
+	if !codec.silent {
+		return nil, nil
+	}
+	return codec.decode([]byte{15<<3 | 1<<2}) // NO_DATA
+}
+
+func (codec *amrWBCodec) decode(storage []byte) ([]byte, error) {
+	var input [64]byte
+	copy(input[:], storage)
+	var synth [amrWBFrameSamples]int16
 	C.mdd_amrwb_decode(
 		codec.decoder,
-		(*C.uchar)(unsafe.Pointer(&storage[0])),
+		(*C.uchar)(unsafe.Pointer(&input[0])),
 		(*C.short)(unsafe.Pointer(&synth[0])),
 	)
 	return resample16kTo8kPCM(synth[:], nil)
+}
+
+// Rates reports the encoder mode, the last mode the peer asked for (15: any) and the
+// last speech mode it sent, for the end-of-call log.
+func (codec *amrWBCodec) Rates() (mode, asked, received int) {
+	return int(codec.mode), int(codec.asked.Load()), int(codec.received.Load())
 }
 
 func (codec *amrWBCodec) Close() {
