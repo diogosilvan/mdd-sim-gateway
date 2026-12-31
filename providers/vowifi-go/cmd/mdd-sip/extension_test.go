@@ -382,7 +382,9 @@ func TestOutgoingFailures(t *testing.T) {
 	})
 }
 
-func inboxEngine(t *testing.T, i *inbox) (string, string) {
+func inboxEngine(t *testing.T, i *inbox) (string, string) { return lineEngine(t, i) }
+
+func lineEngine(t *testing.T, i service.Factory) (string, string) {
 	token := strings.Repeat("k", 48)
 	registry, _ := browsermedia.NewRegistry(token, 0)
 	backend, err := service.NewBackendWithMediaStore("test", "native", "g1", i, service.NewMemoryOperationStore(), directory{registry}, 10*time.Second)

@@ -33,6 +33,7 @@ func (s *server) watch() {
 	seen, state := "", ""
 	var retry time.Time
 	backoff := time.Minute
+	var broken time.Time
 	for s.ctx.Err() == nil {
 		select {
 		case <-s.ctx.Done():
@@ -66,6 +67,23 @@ func (s *server) watch() {
 			}
 			continue
 		}
+		// The engine leaves a dead line "running". Its own registration retries come first;
+		// a closed tunnel never comes back by itself.
+		if !s.cfg.Register || !status.RequiresIdleRecovery() || status.ActiveCall != nil {
+			broken = time.Time{}
+		} else if broken.IsZero() {
+			broken = time.Now()
+		} else if wait := repair(status); time.Since(broken) > wait && time.Now().After(retry) {
+			broken = time.Time{}
+			log.Print("line: lost; restarting it")
+			stop, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+			_, err := s.engine.Stop(stop, vowifiipc.LifecycleRequest{OperationID: s.op("stop"), RequireIdle: true})
+			cancel()
+			if err != nil {
+				log.Printf("line: stop failed (%s)", code(err))
+			}
+			continue
+		}
 		p := status.PendingIncomingCall
 		if p == nil {
 			seen = ""
@@ -80,6 +98,13 @@ func (s *server) watch() {
 			s.incoming(p)
 		}(*p)
 	}
+}
+
+func repair(status vowifiipc.Snapshot) time.Duration {
+	if status.Tunnel.Condition == vowifiipc.LayerDegraded {
+		return 2 * time.Second
+	}
+	return 3 * time.Minute
 }
 
 type answer struct {
