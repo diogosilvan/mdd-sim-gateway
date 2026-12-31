@@ -4,6 +4,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -561,6 +563,25 @@ func (runtime *upstreamRuntime) registrationSnapshot() (runtimehost.IMSRegistrat
 	return runtime.core.RegistrationSnapshot()
 }
 
+var plainCallID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
+
+// publicCallID keeps a carrier Call-ID that the IPC accepts and replaces any other,
+// such as the usual "token@host", which would make the whole status snapshot invalid.
+func publicCallID(carrier string) string {
+	if plainCallID.MatchString(carrier) {
+		return carrier
+	}
+	sum := sha256.Sum256([]byte(carrier))
+	return "in-" + hex.EncodeToString(sum[:16])
+}
+
+func (runtime *upstreamRuntime) carrierCallID(public string) string {
+	if pending, found := runtime.inbound.PendingCall(); found && publicCallID(pending.CallID) == public {
+		return pending.CallID
+	}
+	return public
+}
+
 func (runtime *upstreamRuntime) PendingIncomingCall() (vowifiipc.PendingIncomingCall, bool) {
 	if runtime == nil || runtime.inbound == nil {
 		return vowifiipc.PendingIncomingCall{}, false
@@ -570,7 +591,7 @@ func (runtime *upstreamRuntime) PendingIncomingCall() (vowifiipc.PendingIncoming
 		return vowifiipc.PendingIncomingCall{}, false
 	}
 	return vowifiipc.PendingIncomingCall{
-		CallID: pending.CallID, Caller: pending.Caller, Callee: pending.Callee, ReceivedAt: pending.ReceivedAt,
+		CallID: publicCallID(pending.CallID), Caller: pending.Caller, Callee: pending.Callee, ReceivedAt: pending.ReceivedAt,
 	}, true
 }
 
@@ -584,14 +605,14 @@ func (runtime *upstreamRuntime) AnswerIncomingCall(ctx context.Context, callID s
 	if runtime == nil || runtime.inbound == nil {
 		return nil, ims.ErrIncomingCallNotFound
 	}
-	return runtime.inbound.AnswerCall(ctx, callID, bufferMS)
+	return runtime.inbound.AnswerCall(ctx, runtime.carrierCallID(callID), bufferMS)
 }
 
 func (runtime *upstreamRuntime) RejectIncomingCall(callID string) error {
 	if runtime == nil || runtime.inbound == nil {
 		return ims.ErrIncomingCallNotFound
 	}
-	return runtime.inbound.RejectCall(callID)
+	return runtime.inbound.RejectCall(runtime.carrierCallID(callID))
 }
 
 func (runtime *upstreamRuntime) observeStack() {
